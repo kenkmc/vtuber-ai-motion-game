@@ -21,9 +21,11 @@
    - **🎥 自由展示模式（Free Cam）**：
      - 自由測試表情捕捉、滑鼠拖曳調整 3D 舞台視角、與模擬聊天室觀眾發送彈幕及抖內互動。
 
-3. **開箱即玩「VRoid × Blender 客製化偶像角色」+ 多角色切換與自訂 `.vrm` 上傳**
-   - 預設搭載以 Pixiv 官方開源 VRoid Studio VRM 1.0 模型為基底、透過 **Blender 5.3 + VRM Add-on for Blender** 進行細分曲面（Subdivision Surface）配件建模與貼圖重製的偶像角色 **「天音露娜 (Amane Luna - VRoid × Blender)」**（`public/models/vroid-amane-luna.vrm`，具備 22 條 VRoid 頭髮物理骨骼、18 組官方表情 BlendShape、紫晶水藍星光瞳孔、銀櫻紫漸層長髮、星空星座偶像上衣，以及 Blender 建模綁定的發光貓耳實況耳機、星辰髮夾與頸圈）。
-   - 控制列內建 **多角色快速切換選單**（天音露娜 VRoid×Blender 版 ／ 星宮亞莉亞 雙馬尾 VRM 版 ／ 星野愛莉絲 輕量 3D 版），並支援一鍵 **「下載 VRM」** 或拖放上傳任意自訂 **VRM 0.x / VRM 1.0** 模型！
+3. **開箱即玩「JCMKEC 運動服男女同學 (VRoid × Blender)」+ 多角色切換與自訂 `.vrm` 上傳**
+   - 內建使用 **Blender 5.3 + VRoid Studio VRM 1.0 基底** 打造的兩位專屬校園角色：
+     - **「🏃‍♀️ JCMKEC 女同學」**（`public/models/jcmkec-girl.vrm`：深黑高馬尾 `VRMC_springBone` 物理飄動、中分八字瀏海、JCMKEC 紅白插肩 V 領運動服、雙紅線黑色束口長運動褲與黑邊白帆布鞋）。
+     - **「🏃‍♂️ JCMKEC 男同學」**（`public/models/jcmkec-boy.vrm`：清爽微旁分黑色層次短髮、濃眉與陽光少年體態、同款 JCMKEC 紅白運動服、雙紅線黑長褲與白帆布鞋）。
+   - 控制列內建 **5 款角色快速切換選單**（JCMKEC 女同學 ／ JCMKEC 男同學 ／ 天音露娜 ／ 星宮亞莉亞 ／ 星野愛莉絲），並支援一鍵 **「下載 VRM」** 或拖放上傳任意自訂 **VRM 0.x / VRM 1.0** 模型！
 
 4. **完整權限防護與免鏡頭「模擬測試模式（Demo Mode）」**
    - 友善處理瀏覽器攝影機權限拒絕或無鏡頭裝置情境。

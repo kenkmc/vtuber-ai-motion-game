@@ -21,6 +21,16 @@ export interface PresetAvatarOption {
 
 export const PRESET_AVATARS: PresetAvatarOption[] = [
   {
+    id: 'jcmkec-girl',
+    label: '🏃‍♀️ JCMKEC 女同學 (運動服 VRM)',
+    url: '/models/jcmkec-girl.vrm',
+  },
+  {
+    id: 'jcmkec-boy',
+    label: '🏃‍♂️ JCMKEC 男同學 (運動服 VRM)',
+    url: '/models/jcmkec-boy.vrm',
+  },
+  {
     id: 'vroid-luna',
     label: '🌟 天音露娜 (VRoid × Blender)',
     url: '/models/vroid-amane-luna.vrm',
@@ -38,7 +48,7 @@ export const PRESET_AVATARS: PresetAvatarOption[] = [
 ];
 
 const BUILTIN_VRM_URL = PRESET_AVATARS[0].url!;
-const DEFAULT_AVATAR_NAME = '天音露娜 (VRoid × Blender)';
+const DEFAULT_AVATAR_NAME = 'JCMKEC 女同學 (運動服 VRM)';
 
 export default function VTuberGameApp() {
   const [mode, setMode] = useState<AppMode>('game');
