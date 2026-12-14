@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background: radial-gradient(circle at 25% 15%, #1e1538 0%, #0d0b1a 55%, #07060f 100%);
+  color: #f8fafc;
+  overflow-x: hidden;
+  user-select: none;
+}
+
+/* 自訂細緻捲軸（直播聊天室使用） */
+.chat-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.chat-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(168, 85, 247, 0.45);
+  border-radius: 9999px;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 72, 153, 0.7);
+}
