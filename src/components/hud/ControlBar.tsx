@@ -5,6 +5,7 @@ import {
   Activity,
   Camera,
   CameraOff,
+  Download,
   FlipHorizontal2,
   Gamepad2,
   RotateCcw,
@@ -203,6 +204,16 @@ export default function ControlBar({
             <Upload className="w-3.5 h-3.5" />
             上傳 .VRM
           </button>
+
+          <a
+            href="/models/starlight-aria.vrm"
+            download="starlight-aria.vrm"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-400/35 transition"
+            title="下載內建「星宮亞莉亞」標準 VRM 1.0 角色模型檔"
+          >
+            <Download className="w-3.5 h-3.5" />
+            下載 VRM
+          </a>
 
           {hasCustomVrm ? (
             <button

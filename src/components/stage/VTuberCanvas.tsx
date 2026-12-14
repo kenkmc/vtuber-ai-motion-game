@@ -131,7 +131,7 @@ export default function VTuberCanvas({
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ position: [0, 0.36, 2.25], fov: 38 }}
+        camera={{ position: [0, 0.22, 1.48], fov: 35 }}
         gl={{ antialias: true, alpha: true }}
       >
         {/* 實況攝影棚三點式柔光與霓虹輪廓光 */}
@@ -160,6 +160,7 @@ export default function VTuberCanvas({
           <VRMAvatar
             url={vrmUrl}
             trackingRef={trackingRef}
+            combo={combo}
             onLoaded={onVrmLoaded}
             onError={onVrmError}
           />
@@ -169,13 +170,13 @@ export default function VTuberCanvas({
 
         <OrbitControls
           enablePan={false}
-          minDistance={1.25}
-          maxDistance={3.1}
-          minPolarAngle={Math.PI * 0.32}
-          maxPolarAngle={Math.PI * 0.62}
-          minAzimuthAngle={-Math.PI * 0.3}
-          maxAzimuthAngle={Math.PI * 0.3}
-          target={[0, 0.28, 0]}
+          minDistance={0.85}
+          maxDistance={2.8}
+          minPolarAngle={Math.PI * 0.30}
+          maxPolarAngle={Math.PI * 0.65}
+          minAzimuthAngle={-Math.PI * 0.38}
+          maxAzimuthAngle={Math.PI * 0.38}
+          target={[0, 0.20, 0]}
         />
       </Canvas>
     </div>

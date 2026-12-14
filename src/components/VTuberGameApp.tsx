@@ -13,7 +13,8 @@ import LiveChatPanel from '@/components/hud/LiveChatPanel';
 import ControlBar from '@/components/hud/ControlBar';
 import ResultModal from '@/components/hud/ResultModal';
 
-const DEFAULT_AVATAR_NAME = '星野愛莉絲 (內建 3D 角色)';
+const BUILTIN_VRM_URL = '/models/starlight-aria.vrm';
+const DEFAULT_AVATAR_NAME = '星宮亞莉亞 (VRM 1.0 偶像)';
 
 export default function VTuberGameApp() {
   const [mode, setMode] = useState<AppMode>('game');
@@ -24,8 +25,9 @@ export default function VTuberGameApp() {
   const [muted, setMuted] = useState<boolean>(false);
 
   const [vrmUrl, setVrmUrl] = useState<string | null>(
-    process.env.NEXT_PUBLIC_DEFAULT_VRM_URL || null
+    process.env.NEXT_PUBLIC_DEFAULT_VRM_URL || BUILTIN_VRM_URL
   );
+  const [isCustomUserVrm, setIsCustomUserVrm] = useState<boolean>(false);
   const [avatarName, setAvatarName] = useState<string>(DEFAULT_AVATAR_NAME);
   const [vrmNotice, setVrmNotice] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
@@ -66,10 +68,10 @@ export default function VTuberGameApp() {
     startDemoMode();
   }, [startDemoMode]);
 
-  // 清理自訂 VRM 的 Blob URL
+  // 清理使用者上傳之自訂 VRM 的 Blob URL
   useEffect(() => {
     return () => {
-      if (vrmUrl) {
+      if (vrmUrl && vrmUrl.startsWith('blob:')) {
         URL.revokeObjectURL(vrmUrl);
       }
     };
@@ -89,20 +91,22 @@ export default function VTuberGameApp() {
       return;
     }
     setVrmUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
       return URL.createObjectURL(file);
     });
+    setIsCustomUserVrm(true);
     setAvatarName(file.name.replace(/\.vrm$/i, ''));
     setVrmNotice(`正在載入自訂 VRM 模型：${file.name}...`);
   }, []);
 
   const handleResetAvatar = useCallback(() => {
     setVrmUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return BUILTIN_VRM_URL;
     });
+    setIsCustomUserVrm(false);
     setAvatarName(DEFAULT_AVATAR_NAME);
-    setVrmNotice('已切換回內建預設 3D 角色「星野愛莉絲」');
+    setVrmNotice('已切換回內建 VRM 1.0 角色「星宮亞莉亞」');
   }, []);
 
   const handleVrmLoaded = useCallback((loadedName: string) => {
@@ -111,7 +115,8 @@ export default function VTuberGameApp() {
   }, []);
 
   const handleVrmError = useCallback((msg: string) => {
-    setVrmUrl(null);
+    setIsCustomUserVrm(false);
+    setVrmUrl((prev) => (prev && prev !== BUILTIN_VRM_URL ? BUILTIN_VRM_URL : null));
     setAvatarName(DEFAULT_AVATAR_NAME);
     setVrmNotice(`⚠️ ${msg}`);
   }, []);
@@ -258,7 +263,7 @@ export default function VTuberGameApp() {
               showSkeleton={showSkeleton}
               sensitivity={sensitivity}
               avatarName={avatarName}
-              hasCustomVrm={Boolean(vrmUrl)}
+              hasCustomVrm={isCustomUserVrm}
               demoPose={demoPose}
               onChangeMode={setMode}
               onStartCamera={startCamera}
