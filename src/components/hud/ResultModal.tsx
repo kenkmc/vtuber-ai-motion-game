@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Award, Flame, Gift, RotateCcw, Sparkles, Trophy, Users, Video } from 'lucide-react';
+import { Award, Flame, RotateCcw, Sparkles, Star, Trophy, Users, Video } from 'lucide-react';
 import { GameStats } from '@/types/tracking';
 
 interface ResultModalProps {
@@ -10,36 +10,36 @@ interface ResultModalProps {
   onBackToFreeCam: () => void;
 }
 
-function getStreamerRank(score: number) {
+function getCampusRank(score: number) {
   if (score >= 2200) {
     return {
       grade: 'S+',
-      title: '傳說級神回 VTuber',
-      desc: '表情管理與觀眾互動完美無瑕，聊天室徹底淪陷成單推人！',
-      gradient: 'from-amber-300 via-pink-400 to-cyan-300',
+      title: '校園傳奇人氣王',
+      desc: '手勢與陽光笑容完美同步，全校師生起立鼓掌喝采！',
+      gradient: 'from-amber-300 via-red-400 to-yellow-200',
     };
   }
   if (score >= 1300) {
     return {
       grade: 'S',
-      title: '超人氣看板實況主',
-      desc: '反應超快、營業笑容滿分，同接人數與抖內雙雙創新高！',
-      gradient: 'from-fuchsia-400 via-purple-300 to-cyan-300',
+      title: '最佳校園親善大使',
+      desc: '活力滿滿、台風穩健，是開放日最亮眼的校園主持人！',
+      gradient: 'from-red-400 via-amber-300 to-sky-300',
     };
   }
   if (score >= 650) {
     return {
       grade: 'A',
-      title: '潛力閃耀新星',
-      desc: '已經掌握直播節奏囉！再多累積高連擊就能衝上熱門榜首！',
-      gradient: 'from-cyan-300 to-emerald-300',
+      title: '陽光活力模範生',
+      desc: '已經掌握互動節奏囉！多比幾個 V 字與比讚連擊就能衝上榜首！',
+      gradient: 'from-sky-300 to-emerald-300',
     };
   }
   return {
     grade: 'B',
-    title: '努力系元氣新人',
-    desc: '呆萌反應也圈了不少粉絲～調整靈敏度或光線再挑戰一場吧！',
-    gradient: 'from-slate-200 to-indigo-300',
+    title: '元氣滿滿新同學',
+    desc: '勇敢站上鏡頭前就是最棒的開始，調整光線再挑戰一場吧！',
+    gradient: 'from-slate-200 to-sky-300',
   };
 }
 
@@ -48,23 +48,22 @@ export default function ResultModal({
   onPlayAgain,
   onBackToFreeCam,
 }: ResultModalProps) {
-  const rank = getStreamerRank(stats.score);
+  const rank = getCampusRank(stats.score);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
-      <div className="w-full max-w-md rounded-3xl bg-gradient-to-b from-slate-900 via-[#130d26] to-slate-950 border border-fuchsia-400/40 p-6 shadow-2xl animate-pop-in text-center">
+      <div className="w-full max-w-md rounded-3xl bg-gradient-to-b from-slate-900 via-[#1a1320] to-slate-950 border border-amber-400/45 p-6 shadow-2xl animate-pop-in text-center">
         {stats.isNewRecord && (
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/60 text-amber-200 text-xs font-extrabold mb-2 animate-bounce">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            NEW RECORD! 刷新本地最高分紀錄！
+            NEW RECORD! 刷新校園最高分紀錄！
           </div>
         )}
 
-        <p className="text-xs font-bold uppercase tracking-widest text-fuchsia-300">
-          直播下播結算報告
+        <p className="text-xs font-bold uppercase tracking-widest text-amber-300">
+          JCMKEC 校園 VTuber 互動挑戰成績單
         </p>
 
-        {/* 評價等級 */}
         <div className="my-3">
           <div
             className={`text-6xl font-black bg-gradient-to-r ${rank.gradient} bg-clip-text text-transparent drop-shadow`}
@@ -75,11 +74,10 @@ export default function ResultModal({
           <p className="text-xs text-slate-300 mt-1 px-2">{rank.desc}</p>
         </div>
 
-        {/* 成績統計格 */}
         <div className="grid grid-cols-2 gap-2.5 my-5 text-left">
           <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-              <Award className="w-3.5 h-3.5 text-fuchsia-400" />
+              <Award className="w-3.5 h-3.5 text-red-400" />
               本場總得分
             </div>
             <div className="text-xl font-mono font-extrabold text-white mt-0.5">
@@ -90,7 +88,7 @@ export default function ResultModal({
           <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
               <Trophy className="w-3.5 h-3.5 text-amber-400" />
-              本地最高紀錄
+              校內最高紀錄
             </div>
             <div className="text-xl font-mono font-extrabold text-amber-300 mt-0.5">
               {stats.highScore.toLocaleString()}
@@ -103,33 +101,32 @@ export default function ResultModal({
               最高連擊 / 完成數
             </div>
             <div className="text-base font-mono font-bold text-white mt-1">
-              {stats.maxCombo}x Combo{' '}
+              {stats.maxCombo}x 連擊{' '}
               <span className="text-xs text-emerald-300">({stats.completedCount} 題)</span>
             </div>
           </div>
 
           <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-              <Users className="w-3.5 h-3.5 text-cyan-400" />
-              最高同接人數
+              <Users className="w-3.5 h-3.5 text-sky-400" />
+              最高觀看師生
             </div>
-            <div className="text-base font-mono font-bold text-cyan-200 mt-1">
+            <div className="text-base font-mono font-bold text-sky-200 mt-1">
               {stats.peakViewers.toLocaleString()} 人
             </div>
           </div>
 
-          <div className="col-span-2 p-3 rounded-2xl bg-gradient-to-r from-amber-500/15 to-pink-500/15 border border-amber-400/30 flex items-center justify-between">
+          <div className="col-span-2 p-3 rounded-2xl bg-gradient-to-r from-amber-500/15 to-red-500/15 border border-amber-400/35 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
-              <Gift className="w-4 h-4 text-amber-300" />
-              本場累積 SuperChat 抖內收益
+              <Star className="w-4 h-4 fill-amber-300 text-amber-300" />
+              本場獲得校園榮譽應援星章
             </span>
             <span className="text-lg font-mono font-extrabold text-amber-300">
-              NT$ {stats.donationsTotal.toLocaleString()}
+              {stats.cheerStarsTotal.toLocaleString()} ⭐
             </span>
           </div>
         </div>
 
-        {/* 操作按鈕 */}
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -142,10 +139,10 @@ export default function ResultModal({
           <button
             type="button"
             onClick={onPlayAgain}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-pink-500 via-fuchsia-500 to-cyan-500 text-white shadow-lg shadow-fuchsia-500/30 hover:opacity-95 transition"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-red-600 via-rose-500 to-amber-500 text-white shadow-lg shadow-red-600/30 hover:opacity-95 transition"
           >
             <RotateCcw className="w-4 h-4" />
-            再播一場挑戰！
+            再挑戰一場！
           </button>
         </div>
       </div>

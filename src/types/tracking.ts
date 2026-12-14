@@ -9,6 +9,17 @@ export interface Point3D {
   z: number;
 }
 
+export type HandGesture =
+  | 'none'
+  | 'open_palm'
+  | 'wave'
+  | 'peace'
+  | 'thumbs_up'
+  | 'ok_sign'
+  | 'fist';
+
+export type CampusSceneId = 'classroom' | 'auditorium' | 'starlight';
+
 export interface FaceExpressions {
   /** 畫面左側眼睛閉合度 (鏡像模式下對應玩家左眼) 0 ~ 1 */
   blinkLeft: number;
@@ -41,10 +52,12 @@ export interface HandState {
   wrist: Point3D;
   /** 手掌張開程度 0 ~ 1 */
   openness: number;
-  /** 是否高舉手部（手腕高於肩膀／胸口區域） */
+  /** 是否高舉手部（手腕進入畫面互動區） */
   isRaised: boolean;
   /** 揮手強度 0 ~ 1（由水平擺動速度累積計算） */
   waveIntensity: number;
+  /** AI 辨識出的手勢類別（V字、比讚、OK、握拳、揮手、張開手掌） */
+  gesture: HandGesture;
 }
 
 export interface TrackingFrame {
@@ -52,6 +65,8 @@ export interface TrackingFrame {
   expressions: FaceExpressions;
   head: HeadRotation;
   headPosition: Point3D;
+  /** 點頭動作累積強度 0 ~ 1 */
+  nodIntensity: number;
   /** 畫面左側的手（鏡像模式下為玩家左手） */
   leftHand: HandState;
   /** 畫面右側的手（鏡像模式下為玩家右手） */
@@ -65,15 +80,20 @@ export interface TrackingFrame {
 
 export type DemoPoseKey =
   | 'idle'
+  | 'peace_sign'
+  | 'thumbs_up'
+  | 'ok_sign'
+  | 'fist_cheer'
+  | 'wave_hand'
+  | 'both_hands_up'
+  | 'polite_nod'
   | 'wink_left'
   | 'wink_right'
   | 'big_laugh'
   | 'mouth_open'
   | 'tilt_left'
   | 'tilt_right'
-  | 'brow_up'
-  | 'pucker'
-  | 'wave_hand';
+  | 'brow_up';
 
 export type CameraStatus =
   | 'idle'
@@ -88,41 +108,48 @@ export type CameraStatus =
 export type AppMode = 'freecam' | 'game';
 
 export type ChallengeId =
+  | 'peace_sign'
+  | 'thumbs_up'
+  | 'ok_sign'
+  | 'fist_cheer'
+  | 'wave_hand'
+  | 'both_hands_up'
+  | 'polite_nod'
   | 'wink_right'
   | 'wink_left'
   | 'big_laugh'
   | 'mouth_open'
   | 'tilt_left'
   | 'tilt_right'
-  | 'brow_up'
-  | 'pucker'
-  | 'wave_hand';
+  | 'brow_up';
 
 export interface ChallengeDefinition {
   id: ChallengeId;
   title: string;
   subtitle: string;
   icon: string;
+  /** 任務分類標籤（例如：手勢互動／臉部表情／肢體禮儀） */
+  category: '手勢互動' | '表情挑戰' | '校園禮儀';
   /** 單題限時（秒） */
   timeLimitSec: number;
-  /** 需維持達標的毫秒數（例如大笑 2 秒 = 2000ms） */
+  /** 需維持達標的毫秒數 */
   holdDurationMs: number;
   /** 基礎分數 */
   baseScore: number;
   /** 對應模擬模式的快捷鍵 */
   demoPose: DemoPoseKey;
-  /** 回傳目前達成率 0 ~ 1（>= 1 代表當幀達標） */
+  /** 回傳目前達成率 0 ~ 1 */
   evaluate: (frame: TrackingFrame, sensitivity: number) => number;
 }
 
 export interface ChatMessage {
   id: string;
   author: string;
-  badge?: 'VIP' | 'MOD' | 'FAN' | 'SC';
+  badge?: '老師' | '會長' | '班代' | '同學' | '應援';
   text: string;
   color: string;
-  isSuperChat?: boolean;
-  amount?: number;
+  isCheerCard?: boolean;
+  stars?: number;
   timestamp: number;
 }
 
@@ -137,5 +164,5 @@ export interface GameStats {
   hype: number;
   completedCount: number;
   failedCount: number;
-  donationsTotal: number;
+  cheerStarsTotal: number;
 }

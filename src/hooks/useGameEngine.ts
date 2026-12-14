@@ -11,54 +11,53 @@ import {
 import { CHALLENGES, pickNextChallenge } from '@/lib/challenges';
 import { soundFX } from '@/lib/soundEffects';
 
-const HIGH_SCORE_KEY = 'vtuber_live_high_score_v1';
+const HIGH_SCORE_KEY = 'jcmkec_campus_vtuber_high_score_v1';
 const ROUND_DURATION_SEC = 75;
 
-const CHAT_USERS = [
-  { name: '星塵騎士_07', color: '#f472b6', badge: 'VIP' as const },
-  { name: '抹茶拿鐵微糖', color: '#38bdf8', badge: 'FAN' as const },
-  { name: '夜貓工程師', color: '#a78bfa', badge: undefined },
-  { name: 'DD單推人', color: '#fbbf24', badge: 'VIP' as const },
-  { name: '房管小幫手', color: '#34d399', badge: 'MOD' as const },
-  { name: '貓耳控路過', color: '#fb7185', badge: 'FAN' as const },
-  { name: '爆肝看台仔', color: '#60a5fa', badge: undefined },
-  { name: '歐氣滿滿', color: '#facc15', badge: 'FAN' as const },
+const CAMPUS_USERS = [
+  { name: '陳老師 (班導)', color: '#34d399', badge: '老師' as const },
+  { name: '學生會長_曉彤', color: '#f59e0b', badge: '會長' as const },
+  { name: '班長子軒', color: '#38bdf8', badge: '班代' as const },
+  { name: '體育股長阿杰', color: '#fb7185', badge: '同學' as const },
+  { name: '資訊社小宇', color: '#a78bfa', badge: '同學' as const },
+  { name: '校園小記者', color: '#facc15', badge: '班代' as const },
+  { name: '啦啦隊長心怡', color: '#f472b6', badge: '應援' as const },
+  { name: '值日生家豪', color: '#60a5fa', badge: '同學' as const },
 ];
 
 const AMBIENT_LINES = [
-  '安安～今天模型好順喔！',
-  '這 3D 動捕也太即時了吧 ✨',
-  '主播今天耳機發光超可愛！',
-  '前排卡位報到 👋',
-  '888888888',
-  '老婆今天營業狀態滿分 ♡',
-  '轉頭跟眨眼好自然喔！',
-  '待會要挑戰幾連擊？🔥',
+  '大家早安！今天 JCMKEC 運動服超有朝氣 ✨',
+  '試試看對鏡頭比個 V 字手勢 ✌️ 角色手指也會跟著比 V 喔！',
+  '開放日 AI 動捕攤位超熱鬧！歡迎同學上台體驗 🎉',
+  '教室黑板場景好親切喔 🏫',
+  '豎起大拇指 👍 或比 OK 👌 都能即時偵測！',
+  '男女同學兩套 JCMKEC 校服都好還原！',
+  '雙手一起舉起來還會雙手歡呼 🙌',
+  '準備好挑戰今日校園人氣王了嗎？💪',
 ];
 
 const SUCCESS_LINES = [
-  '太神啦！！心臟爆擊 💘',
-  '剛剛那個表情我截圖了！！',
-  '超可愛啊啊啊 888888',
-  '反應神速！這就是職業偶像嗎 ✨',
-  '聊天室暴動啦 🔥🔥🔥',
-  'AWSL 這波營業給滿分！',
-  '連擊停不下來！！',
+  '太標準啦！！全班掌聲鼓勵 👏👏👏',
+  '剛剛那個手勢跟表情超陽光 ✨',
+  '反應超快！不愧是 JCMKEC 最佳主持人 🌟',
+  '動作一百分！台下同學都在歡呼 🎉',
+  '連擊氣勢停不下來 🔥🔥🔥',
+  '超有精神！校園活力值破表啦 💯',
+  '拍得超棒，這張可以直接放校刊封面了 📸',
 ];
 
 const FAIL_LINES = [
-  '草 主播突然卡住了嗎 www',
-  '差一點點！加油加油 💪',
-  '沒關係呆呆的也很可愛 XD',
-  '鏡頭前手忙腳亂哈哈哈',
-  '熱度掉啦～下一題討回來！',
+  '差一點點！手舉到胸口或臉旁更容易被鏡頭捕捉喔 💡',
+  '沒關係深呼吸，下一題追回來 💪',
+  '全班幫你加油！再試一次一定行 ✨',
+  '注意光線充足，動作稍微停住半秒就能過關囉！',
 ];
 
-const SUPERCHAT_LINES = [
-  '這波連擊太精彩了，拿去買好喝的奶茶！',
-  '謝謝主播帶來這麼棒的互動神回 💎',
-  '單推一輩子！剛剛的表情價值連城！',
-  '全場刷起來！衝破最高觀看紀錄吧 🚀',
+const CHEER_CARD_LINES = [
+  '表現太精彩了！代表學生會送上榮譽應援星章 🌟',
+  '活力滿分、笑容超親切，全班同學為你集氣喝采！',
+  '校園開放日最佳親善大使非你莫屬 🏆',
+  '連擊大成功！繼續保持這股陽光朝氣衝破紀錄吧 🚀',
 ];
 
 function randomItem<T>(arr: T[]): T {
@@ -89,23 +88,23 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
   const [holdProgress, setHoldProgress] = useState<number>(0);
   const [burstSeed, setBurstSeed] = useState<number>(0);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
-  const [activeSuperChat, setActiveSuperChat] = useState<ChatMessage | null>(null);
+  const [activeCheerCard, setActiveCheerCard] = useState<ChatMessage | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome-1',
-      author: '房管小幫手',
-      badge: 'MOD',
+      author: '陳老師 (班導)',
+      badge: '老師',
       color: '#34d399',
-      text: '歡迎來到 AI VTuber 虛擬直播間！開啟鏡頭或模擬模式即可開始互動 🎉',
+      text: '歡迎來到 JCMKEC 校園 VTuber 互動廣播台！開啟鏡頭即可體驗表情與 V 字／比讚／OK 手勢捕捉 🎉',
       timestamp: Date.now(),
     },
     {
       id: 'welcome-2',
-      author: 'DD單推人',
-      badge: 'VIP',
-      color: '#fbbf24',
-      text: '切換到「挑戰遊戲模式」完成觀眾指定表情，衝高直播熱度跟抖內吧！',
+      author: '學生會長_曉彤',
+      badge: '會長',
+      color: '#f59e0b',
+      text: '點擊「開始校園挑戰」完成指定手勢與禮儀任務，收集全校榮譽應援星章吧 🌟',
       timestamp: Date.now(),
     },
   ]);
@@ -116,15 +115,14 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     isNewRecord: false,
     combo: 0,
     maxCombo: 0,
-    viewers: 148,
-    peakViewers: 148,
-    hype: 65,
+    viewers: 68,
+    peakViewers: 68,
+    hype: 75,
     completedCount: 0,
     failedCount: 0,
-    donationsTotal: 0,
+    cheerStarsTotal: 0,
   });
 
-  // 讀取本地歷史最高分
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const saved = Number(window.localStorage.getItem(HIGH_SCORE_KEY) || '0');
@@ -140,37 +138,36 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
       timestamp: Date.now(),
     };
     setMessages((prev) => [...prev.slice(-48), newMsg]);
-    if (newMsg.isSuperChat) {
-      setActiveSuperChat(newMsg);
+    if (newMsg.isCheerCard) {
+      setActiveCheerCard(newMsg);
     }
   }, []);
 
-  /** 玩家或觀眾手動發送彈幕／模擬抖內 */
   const sendUserChat = useCallback(
-    (text: string, asSuperChatAmount?: number) => {
+    (text: string, cheerStars?: number) => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      if (asSuperChatAmount) {
+      if (cheerStars) {
         soundFX.playSuperChat();
         appendChat({
-          author: '熱血觀眾_你',
-          badge: 'SC',
+          author: '現場師生應援',
+          badge: '應援',
           color: '#fde047',
           text: trimmed,
-          isSuperChat: true,
-          amount: asSuperChatAmount,
+          isCheerCard: true,
+          stars: cheerStars,
         });
         setStats((prev) => ({
           ...prev,
           hype: Math.min(100, prev.hype + 10),
-          donationsTotal: prev.donationsTotal + asSuperChatAmount,
-          viewers: prev.viewers + 25,
-          peakViewers: Math.max(prev.peakViewers, prev.viewers + 25),
+          cheerStarsTotal: prev.cheerStarsTotal + cheerStars,
+          viewers: prev.viewers + 12,
+          peakViewers: Math.max(prev.peakViewers, prev.viewers + 12),
         }));
       } else {
         appendChat({
-          author: '直播間觀眾',
-          badge: 'FAN',
+          author: '現場同學',
+          badge: '同學',
           color: '#38bdf8',
           text: trimmed,
         });
@@ -179,11 +176,10 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     [appendChat]
   );
 
-  // 背景常駐隨機彈幕（營造熱鬧實況感）
   useEffect(() => {
-    const intervalMs = mode === 'game' && gamePhase === 'playing' ? 2400 : 4200;
+    const intervalMs = mode === 'game' && gamePhase === 'playing' ? 2600 : 4500;
     const timer = window.setInterval(() => {
-      const u = randomItem(CHAT_USERS);
+      const u = randomItem(CAMPUS_USERS);
       appendChat({
         author: u.name,
         badge: u.badge,
@@ -194,14 +190,13 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     return () => window.clearInterval(timer);
   }, [appendChat, gamePhase, mode]);
 
-  // 自動清除置頂 SuperChat 橫幅
   useEffect(() => {
-    if (!activeSuperChat) return;
+    if (!activeCheerCard) return;
     const t = window.setTimeout(() => {
-      setActiveSuperChat(null);
+      setActiveCheerCard(null);
     }, 4500);
     return () => window.clearTimeout(t);
-  }, [activeSuperChat]);
+  }, [activeCheerCard]);
 
   const finishGame = useCallback((finalStats: GameStats) => {
     let best = finalStats.highScore;
@@ -222,9 +217,8 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     soundFX.playGameOver(finalStats.score >= 1200);
   }, []);
 
-  /** 開始新一局實況主挑戰 */
   const startGame = useCallback(() => {
-    const first = pickNextChallenge();
+    const first = pickNextChallenge(undefined, true);
     const savedHigh =
       typeof window !== 'undefined'
         ? Number(window.localStorage.getItem(HIGH_SCORE_KEY) || '0') || 0
@@ -242,31 +236,29 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
       isNewRecord: false,
       combo: 0,
       maxCombo: 0,
-      viewers: 200,
-      peakViewers: 200,
-      hype: 70,
+      viewers: 85,
+      peakViewers: 85,
+      hype: 75,
       completedCount: 0,
       failedCount: 0,
-      donationsTotal: 0,
+      cheerStarsTotal: 0,
     });
     setGamePhase('playing');
     soundFX.playGameStart();
     appendChat({
-      author: '房管小幫手',
-      badge: 'MOD',
+      author: '陳老師 (班導)',
+      badge: '老師',
       color: '#34d399',
-      text: '🔥 實況主限時挑戰正式開播！跟隨指令做出表情與動作衝高熱度吧！',
+      text: '🔔 JCMKEC 校園互動挑戰開始！跟著畫面提示比出手勢與陽光表情吧！',
     });
   }, [appendChat]);
 
-  // 切換回自由模式時重設挑戰階段
   useEffect(() => {
     if (mode === 'freecam' && gamePhase === 'playing') {
       setGamePhase('ready');
     }
   }, [mode, gamePhase]);
 
-  // Refs 供高頻計時迴圈安全存取最新狀態
   const stateRef = useRef({
     currentChallenge,
     roundTimeLeft,
@@ -284,7 +276,6 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     stateRef.current.sensitivity = sensitivity;
   }, [currentChallenge, stats, sensitivity]);
 
-  /** 手動跳過當前挑戰題目（微扣熱度，避免個別表情不便操作卡關） */
   const skipChallenge = useCallback(() => {
     if (gamePhase !== 'playing') return;
     const next = pickNextChallenge(stateRef.current.currentChallenge.id);
@@ -301,7 +292,6 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     }));
   }, [gamePhase]);
 
-  /** 挑戰模式核心即時判定迴圈 */
   useEffect(() => {
     if (mode !== 'game' || gamePhase !== 'playing') return;
 
@@ -320,7 +310,6 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
       lastTime = now;
       const s = stateRef.current;
 
-      // 全場倒數
       s.roundTimeLeft = Math.max(0, s.roundTimeLeft - dt);
       if (s.roundTimeLeft <= 0) {
         setRoundTimeLeft(0);
@@ -328,13 +317,11 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         return;
       }
 
-      // 換題短暫過場冷卻
       if (now < s.cooldownUntil) {
         rafId = requestAnimationFrame(tick);
         return;
       }
 
-      // 單題倒數與最後 3 秒音效提示
       s.taskTimeLeft = Math.max(0, s.taskTimeLeft - dt);
       const ceilTaskSec = Math.ceil(s.taskTimeLeft);
       if (ceilTaskSec <= 3 && ceilTaskSec >= 1 && ceilTaskSec !== s.lastTickSec) {
@@ -342,29 +329,28 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         soundFX.playTick(ceilTaskSec === 1);
       }
 
-      // 評估當前幀表情／動作吻合度
       const ratio = s.currentChallenge.evaluate(trackingRef.current, s.sensitivity);
       if (ratio >= 0.9) {
         s.holdMs += dt * 1000;
       } else {
-        // 寬容衰減：短暫眨眼或微晃不會瞬間歸零
         s.holdMs = Math.max(0, s.holdMs - dt * 550);
       }
 
       const holdPct = Math.min(1, s.holdMs / s.currentChallenge.holdDurationMs);
 
-      // 判定成功！
       if (holdPct >= 1) {
         const newCombo = s.stats.combo + 1;
         const mult = 1 + (newCombo - 1) * 0.25;
         const gained = Math.round(s.currentChallenge.baseScore * mult);
-        const viewerGain = Math.round(38 + newCombo * 26 + Math.random() * 20);
+        const viewerGain = Math.round(18 + newCombo * 14 + Math.random() * 12);
         const newViewers = s.stats.viewers + viewerGain;
         const newHype = Math.min(100, s.stats.hype + 12);
 
-        let scAmount = 0;
+        let bonusStars = 10;
+        let sendCard = false;
         if (newCombo >= 2 && newCombo % 2 === 0) {
-          scAmount = newCombo >= 6 ? 1500 : newCombo >= 4 ? 750 : 300;
+          bonusStars = newCombo >= 6 ? 100 : newCombo >= 4 ? 60 : 30;
+          sendCard = true;
         }
 
         const updatedStats: GameStats = {
@@ -376,7 +362,7 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
           peakViewers: Math.max(s.stats.peakViewers, newViewers),
           hype: newHype,
           completedCount: s.stats.completedCount + 1,
-          donationsTotal: s.stats.donationsTotal + scAmount,
+          cheerStarsTotal: s.stats.cheerStarsTotal + bonusStars,
         };
 
         s.stats = updatedStats;
@@ -387,12 +373,14 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         setFeedback({
           id: Date.now(),
           type: 'success',
-          text: `PERFECT! +${gained}`,
-          subtext: newCombo >= 2 ? `🔥 ${newCombo}x COMBO 連擊加成！` : '觀眾好感度大幅提升！',
+          text: `太棒了! +${gained} 分`,
+          subtext:
+            newCombo >= 2
+              ? `🔥 ${newCombo}x 連擊 • 獲得 +${bonusStars} ⭐ 應援星！`
+              : '校園活力值大幅提升！',
         });
 
-        // 聊天室歡呼與抖內特效
-        const cheerUser = randomItem(CHAT_USERS);
+        const cheerUser = randomItem(CAMPUS_USERS);
         appendChat({
           author: cheerUser.name,
           badge: cheerUser.badge,
@@ -400,20 +388,19 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
           text: randomItem(SUCCESS_LINES),
         });
 
-        if (scAmount > 0) {
+        if (sendCard) {
           soundFX.playSuperChat();
-          const donor = randomItem(CHAT_USERS);
+          const sender = randomItem(CAMPUS_USERS);
           appendChat({
-            author: donor.name,
-            badge: 'SC',
+            author: sender.name,
+            badge: '應援',
             color: '#fde047',
-            text: randomItem(SUPERCHAT_LINES),
-            isSuperChat: true,
-            amount: scAmount,
+            text: randomItem(CHEER_CARD_LINES),
+            isCheerCard: true,
+            stars: bonusStars,
           });
         }
 
-        // 切換下一題
         const nextTask = pickNextChallenge(s.currentChallenge.id);
         s.currentChallenge = nextTask;
         s.taskTimeLeft = nextTask.timeLimitSec;
@@ -429,10 +416,9 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         return;
       }
 
-      // 判定超時失敗
       if (s.taskTimeLeft <= 0) {
-        const newHype = Math.max(0, s.stats.hype - 18);
-        const newViewers = Math.max(60, Math.round(s.stats.viewers * 0.9));
+        const newHype = Math.max(0, s.stats.hype - 16);
+        const newViewers = Math.max(40, Math.round(s.stats.viewers * 0.92));
         const updatedStats: GameStats = {
           ...s.stats,
           combo: 0,
@@ -448,15 +434,15 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         setFeedback({
           id: Date.now(),
           type: 'fail',
-          text: 'MISS! 超時未達標',
-          subtext: '熱度 -18% • Combo 中斷',
+          text: '時間到！再接再厲',
+          subtext: '活力值 -16% • 連擊重新計算',
         });
 
-        const teaseUser = randomItem(CHAT_USERS);
+        const encourageUser = randomItem(CAMPUS_USERS);
         appendChat({
-          author: teaseUser.name,
-          badge: teaseUser.badge,
-          color: teaseUser.color,
+          author: encourageUser.name,
+          badge: encourageUser.badge,
+          color: encourageUser.color,
           text: randomItem(FAIL_LINES),
         });
 
@@ -480,7 +466,6 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
         return;
       }
 
-      // 每 50ms (~20Hz) 同步進度條 UI，兼顧絲滑視覺與低渲染負擔
       uiSyncAcc += dt;
       if (uiSyncAcc >= 0.05) {
         uiSyncAcc = 0;
@@ -506,7 +491,7 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     holdProgress,
     burstSeed,
     feedback,
-    activeSuperChat,
+    activeCheerCard,
     messages,
     stats,
     startGame,

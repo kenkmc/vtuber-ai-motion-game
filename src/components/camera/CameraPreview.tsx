@@ -23,6 +23,7 @@ interface CameraPreviewProps {
   showFps: boolean;
   fps: number;
   hasFace: boolean;
+  gestureBadge: string | null;
   onStartCamera: () => void;
   onStartDemo: () => void;
   onToggleSkeleton: () => void;
@@ -38,6 +39,7 @@ export default function CameraPreview({
   showFps,
   fps,
   hasFace,
+  gestureBadge,
   onStartCamera,
   onStartDemo,
   onToggleSkeleton,
@@ -60,7 +62,6 @@ export default function CameraPreview({
           if (showSkeleton && status === 'streaming') {
             const frame = trackingRef.current;
 
-            // 繪製臉部關鍵點
             if (frame.debugFacePoints.length > 0) {
               ctx.fillStyle = '#38bdf8';
               ctx.shadowColor = '#38bdf8';
@@ -72,11 +73,10 @@ export default function CameraPreview({
               }
             }
 
-            // 繪製手部骨架連線與關節點
             if (frame.debugHandsPoints.length > 0) {
-              ctx.strokeStyle = '#f472b6';
-              ctx.lineWidth = 1.8;
-              ctx.shadowColor = '#f472b6';
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 2;
+              ctx.shadowColor = '#f59e0b';
               ctx.shadowBlur = 5;
 
               for (const hand of frame.debugHandsPoints) {
@@ -88,10 +88,10 @@ export default function CameraPreview({
                     ctx.stroke();
                   }
                 }
-                ctx.fillStyle = '#fde047';
+                ctx.fillStyle = '#ef4444';
                 for (const pt of hand) {
                   ctx.beginPath();
-                  ctx.arc(pt.x * w, pt.y * h, 2.5, 0, Math.PI * 2);
+                  ctx.arc(pt.x * w, pt.y * h, 2.6, 0, Math.PI * 2);
                   ctx.fill();
                 }
               }
@@ -109,8 +109,7 @@ export default function CameraPreview({
 
   return (
     <div className="relative z-20 select-none">
-      {/* 標題列 */}
-      <div className="w-56 sm:w-64 rounded-2xl bg-slate-950/80 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden">
+      <div className="w-56 sm:w-64 rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2 bg-white/5 border-b border-white/10">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span
@@ -149,7 +148,7 @@ export default function CameraPreview({
               title={showSkeleton ? '隱藏除錯骨架' : '顯示除錯骨架'}
               className={`p-1 rounded-md transition ${
                 showSkeleton
-                  ? 'bg-fuchsia-500/25 text-fuchsia-300'
+                  ? 'bg-amber-500/25 text-amber-300'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -165,7 +164,14 @@ export default function CameraPreview({
           </div>
         </div>
 
-        {/* 視訊與骨架疊加畫布（保留 video 元素掛載以確保隨時可綁定串流） */}
+        {/* 即時手勢辨識徽章（收合或展開皆可一目了然） */}
+        {gestureBadge && (
+          <div className="px-3 py-1 bg-gradient-to-r from-amber-500/25 via-red-500/20 to-amber-500/25 border-b border-amber-400/30 text-[11px] font-extrabold text-amber-200 flex items-center justify-between">
+            <span>AI 手勢識別：</span>
+            <span className="text-white">{gestureBadge}</span>
+          </div>
+        )}
+
         <div className={`relative aspect-[4/3] bg-slate-900 ${collapsed ? 'hidden' : 'block'}`}>
           <video
             ref={videoRef}
@@ -184,9 +190,8 @@ export default function CameraPreview({
             className="absolute inset-0 w-full h-full pointer-events-none"
           />
 
-          {/* 狀態追蹤徽章 */}
           {status === 'streaming' && (
-            <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+            <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1">
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md border ${
                   hasFace
@@ -199,33 +204,31 @@ export default function CameraPreview({
             </div>
           )}
 
-          {/* 模擬模式提示畫面 */}
           {status === 'demo' && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center bg-gradient-to-br from-indigo-950/90 via-purple-950/85 to-slate-950/90">
-              <Sparkles className="w-7 h-7 text-amber-300 mb-1.5 animate-bounce" />
-              <p className="text-xs font-bold text-amber-200">免鏡頭模擬測試模式運行中</p>
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center bg-gradient-to-br from-slate-900/95 via-red-950/60 to-slate-950/95">
+              <Sparkles className="w-6 h-6 text-amber-300 mb-1 animate-bounce" />
+              <p className="text-xs font-bold text-amber-200">校園模擬測試模式</p>
               <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                可使用畫面下方「模擬表情快捷鍵」即時觸發眨眼、大笑、歪頭與揮手！
+                點選下方快捷面板即可預覽「✌️ 比V、👍 比讚、👌 OK、✊ 握拳、🙌 歡呼」等動作！
               </p>
               <button
                 type="button"
                 onClick={onStartCamera}
-                className="mt-2.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-cyan-200 border border-cyan-400/30 transition"
+                className="mt-2 px-3 py-1 rounded-full text-[11px] font-semibold bg-red-500/25 hover:bg-red-500/35 text-amber-100 border border-amber-400/40 transition"
               >
-                改用真實攝影機
+                啟動真實攝影機
               </button>
             </div>
           )}
 
-          {/* 尚未開啟鏡頭／載入中／權限拒絕友善提示 */}
           {status !== 'streaming' && status !== 'demo' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-3 text-center bg-slate-950/90">
               {status === 'loading_model' || status === 'requesting_camera' ? (
                 <>
-                  <div className="w-7 h-7 rounded-full border-2 border-t-cyan-400 border-fuchsia-400/30 animate-spin mb-2" />
-                  <p className="text-xs text-cyan-200 font-medium">
+                  <div className="w-7 h-7 rounded-full border-2 border-t-amber-400 border-red-400/30 animate-spin mb-2" />
+                  <p className="text-xs text-amber-200 font-medium">
                     {status === 'loading_model'
-                      ? '正在載入瀏覽器端 AI 模型...'
+                      ? '正在載入瀏覽器端 AI 動捕模型...'
                       : '請在瀏覽器彈窗允許攝影機權限...'}
                   </p>
                 </>
@@ -255,12 +258,12 @@ export default function CameraPreview({
               ) : (
                 <>
                   <CameraOff className="w-6 h-6 text-slate-400 mb-1.5" />
-                  <p className="text-[11px] text-slate-300 mb-2">開啟鏡頭即可即時驅動 3D VTuber</p>
+                  <p className="text-[11px] text-slate-300 mb-2">開啟鏡頭即可驅動校園 VTuber</p>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={onStartCamera}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-gradient-to-r from-fuchsia-500 to-cyan-500 text-white shadow hover:opacity-95"
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-gradient-to-r from-red-600 to-amber-500 text-white shadow hover:opacity-95"
                     >
                       <Camera className="w-3.5 h-3.5" />
                       啟動鏡頭
