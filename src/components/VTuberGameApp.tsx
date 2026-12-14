@@ -13,8 +13,32 @@ import LiveChatPanel from '@/components/hud/LiveChatPanel';
 import ControlBar from '@/components/hud/ControlBar';
 import ResultModal from '@/components/hud/ResultModal';
 
-const BUILTIN_VRM_URL = '/models/starlight-aria.vrm';
-const DEFAULT_AVATAR_NAME = '星宮亞莉亞 (VRM 1.0 偶像)';
+export interface PresetAvatarOption {
+  id: string;
+  label: string;
+  url: string | null;
+}
+
+export const PRESET_AVATARS: PresetAvatarOption[] = [
+  {
+    id: 'vroid-luna',
+    label: '🌟 天音露娜 (VRoid × Blender)',
+    url: '/models/vroid-amane-luna.vrm',
+  },
+  {
+    id: 'starlight-aria',
+    label: '💜 星宮亞莉亞 (雙馬尾 VRM)',
+    url: '/models/starlight-aria.vrm',
+  },
+  {
+    id: 'procedural-iris',
+    label: '🎀 星野愛莉絲 (輕量 3D)',
+    url: null,
+  },
+];
+
+const BUILTIN_VRM_URL = PRESET_AVATARS[0].url!;
+const DEFAULT_AVATAR_NAME = '天音露娜 (VRoid × Blender)';
 
 export default function VTuberGameApp() {
   const [mode, setMode] = useState<AppMode>('game');
@@ -99,15 +123,20 @@ export default function VTuberGameApp() {
     setVrmNotice(`正在載入自訂 VRM 模型：${file.name}...`);
   }, []);
 
-  const handleResetAvatar = useCallback(() => {
+  const handleSelectPresetAvatar = useCallback((presetId: string) => {
+    const found = PRESET_AVATARS.find((p) => p.id === presetId) ?? PRESET_AVATARS[0];
     setVrmUrl((prev) => {
       if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-      return BUILTIN_VRM_URL;
+      return found.url;
     });
     setIsCustomUserVrm(false);
-    setAvatarName(DEFAULT_AVATAR_NAME);
-    setVrmNotice('已切換回內建 VRM 1.0 角色「星宮亞莉亞」');
+    setAvatarName(found.label);
+    setVrmNotice(`正在切換角色：${found.label}`);
   }, []);
+
+  const handleResetAvatar = useCallback(() => {
+    handleSelectPresetAvatar(PRESET_AVATARS[0].id);
+  }, [handleSelectPresetAvatar]);
 
   const handleVrmLoaded = useCallback((loadedName: string) => {
     setAvatarName(loadedName);
@@ -263,6 +292,8 @@ export default function VTuberGameApp() {
               showSkeleton={showSkeleton}
               sensitivity={sensitivity}
               avatarName={avatarName}
+              currentVrmUrl={vrmUrl}
+              presetAvatars={PRESET_AVATARS}
               hasCustomVrm={isCustomUserVrm}
               demoPose={demoPose}
               onChangeMode={setMode}
@@ -275,6 +306,7 @@ export default function VTuberGameApp() {
               onToggleFps={() => setShowFps((f) => !f)}
               onToggleSkeleton={() => setShowSkeleton((s) => !s)}
               onChangeSensitivity={setSensitivity}
+              onSelectPresetAvatar={handleSelectPresetAvatar}
               onUploadVrm={handleUploadVrm}
               onResetAvatar={handleResetAvatar}
             />

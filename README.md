@@ -21,9 +21,9 @@
    - **🎥 自由展示模式（Free Cam）**：
      - 自由測試表情捕捉、滑鼠拖曳調整 3D 舞台視角、與模擬聊天室觀眾發送彈幕及抖內互動。
 
-3. **開箱即玩精緻 VRM 1.0 偶像角色 + 自訂 `.vrm` 模型支援**
-   - 內建符合 **VRM 1.0 官方標準規格** 的二次元偶像角色 **「星宮亞莉亞 (Hoshimiya Aria)」**（`public/models/starlight-aria.vrm`，具備 31,000+ 三角面細緻五官建模、`VRMC_materials_mtoon` 賽璐璐描邊著色、寶石漸層雙眸、11 組 BlendShape 表情變形、五指獨立骨骼，以及 7 條 `VRMC_springBone` 雙馬尾／鬢髮／呆毛／腰間絲帶物理飄動骨骼），並可直接從控制列點擊 **「下載 VRM」** 匯出至其他 VRM 軟體使用！
-   - 支援上傳任意 **VRM 0.x 與 VRM 1.0** 標準模型（`@pixiv/three-vrm`），自動偵測角色身高並對齊鏡頭視角。
+3. **開箱即玩「VRoid × Blender 客製化偶像角色」+ 多角色切換與自訂 `.vrm` 上傳**
+   - 預設搭載以 Pixiv 官方開源 VRoid Studio VRM 1.0 模型為基底、透過 **Blender 5.3 + VRM Add-on for Blender** 進行細分曲面（Subdivision Surface）配件建模與貼圖重製的偶像角色 **「天音露娜 (Amane Luna - VRoid × Blender)」**（`public/models/vroid-amane-luna.vrm`，具備 22 條 VRoid 頭髮物理骨骼、18 組官方表情 BlendShape、紫晶水藍星光瞳孔、銀櫻紫漸層長髮、星空星座偶像上衣，以及 Blender 建模綁定的發光貓耳實況耳機、星辰髮夾與頸圈）。
+   - 控制列內建 **多角色快速切換選單**（天音露娜 VRoid×Blender 版 ／ 星宮亞莉亞 雙馬尾 VRM 版 ／ 星野愛莉絲 輕量 3D 版），並支援一鍵 **「下載 VRM」** 或拖放上傳任意自訂 **VRM 0.x / VRM 1.0** 模型！
 
 4. **完整權限防護與免鏡頭「模擬測試模式（Demo Mode）」**
    - 友善處理瀏覽器攝影機權限拒絕或無鏡頭裝置情境。
