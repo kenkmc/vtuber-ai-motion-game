@@ -176,19 +176,7 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     [appendChat]
   );
 
-  useEffect(() => {
-    const intervalMs = mode === 'game' && gamePhase === 'playing' ? 2600 : 4500;
-    const timer = window.setInterval(() => {
-      const u = randomItem(CAMPUS_USERS);
-      appendChat({
-        author: u.name,
-        badge: u.badge,
-        color: u.color,
-        text: randomItem(AMBIENT_LINES),
-      });
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [appendChat, gamePhase, mode]);
+  // 已停用自動假留言計時器，避免無謂背景重繪並維持純淨全寬舞台效能
 
   useEffect(() => {
     if (!activeCheerCard) return;

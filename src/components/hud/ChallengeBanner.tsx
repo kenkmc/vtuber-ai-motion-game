@@ -30,29 +30,34 @@ export default function ChallengeBanner({
   onStartGame,
   onSkip,
 }: ChallengeBannerProps) {
+  // 停靠於右上角 (ml-auto)，完全避開中央角色臉部與黑板主視覺！
   if (gamePhase === 'ready') {
     return (
-      <div className="w-full max-w-md mx-auto rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-amber-400/40 p-4 shadow-2xl text-center animate-pop-in">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600/25 border border-red-400/40 text-amber-200 text-xs font-bold mb-2">
-          <span>🏫 JCMKEC 校園主持互動挑戰</span>
-          {stats.highScore > 0 && (
-            <span className="ml-1 inline-flex items-center gap-1 text-amber-300">
-              • <Trophy className="w-3 h-3" /> 校內最高分 {stats.highScore}
-            </span>
-          )}
+      <div className="w-72 sm:w-80 ml-auto rounded-2xl bg-slate-950/70 backdrop-blur-md border border-amber-400/35 px-3.5 py-2.5 shadow-xl animate-pop-in">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+              <span>🏫 75 秒開放日互動挑戰</span>
+              {stats.highScore > 0 && (
+                <span className="inline-flex items-center gap-0.5 text-amber-200/90">
+                  · <Trophy className="w-3 h-3" /> {stats.highScore}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-300 mt-0.5">
+              比出 ✌️ V字、👍 比讚、👌 OK 等指定動作拿高分
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onStartGame}
+            className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-extrabold text-xs bg-gradient-to-r from-red-600 to-amber-500 text-white shadow hover:scale-105 active:scale-95 transition"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            開始
+          </button>
         </div>
-        <h2 className="text-lg font-extrabold text-white">75 秒校園開放日人氣挑戰！</h2>
-        <p className="text-xs text-slate-200 mt-1 leading-relaxed">
-          對鏡頭比出「✌️ 勝利 V 手勢、👍 比讚、👌 OK、✊ 握拳加油、🙌 雙手歡呼、🙇 點頭問好」與陽光表情，收集全校榮譽應援星章！
-        </p>
-        <button
-          type="button"
-          onClick={onStartGame}
-          className="mt-3 inline-flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-red-600 via-rose-500 to-amber-500 text-white shadow-lg shadow-red-600/30 hover:scale-105 active:scale-95 transition"
-        >
-          <Play className="w-4 h-4 fill-current" />
-          開始校園挑戰！
-        </button>
       </div>
     );
   }
@@ -70,107 +75,91 @@ export default function ChallengeBanner({
   const isUrgent = taskTimeLeft <= 3;
 
   return (
-    <div className="w-full max-w-lg mx-auto space-y-2 select-none">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-white/15 text-xs">
-        <div className="flex items-center gap-1.5 font-mono font-bold text-amber-300">
-          <Timer className="w-4 h-4 text-amber-400" />
-          <span>活動倒數 {formatTime(roundTimeLeft)}</span>
+    <div className="w-72 sm:w-80 ml-auto space-y-1.5 select-none">
+      {/* 極簡右上角計時與分數列 */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1 rounded-xl bg-slate-950/70 backdrop-blur-md border border-white/15 text-[11px]">
+        <div className="flex items-center gap-1 font-mono font-bold text-amber-300">
+          <Timer className="w-3.5 h-3.5 text-amber-400" />
+          <span>{formatTime(roundTimeLeft)}</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           {stats.combo > 0 && (
-            <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-red-600/40 to-amber-500/40 border border-amber-400/60 text-amber-200 font-extrabold animate-bounce">
-              <Flame className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-              <span>{stats.combo}x 連擊</span>
-            </div>
+            <span className="flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-amber-500/30 border border-amber-400/50 text-amber-200 font-extrabold">
+              <Flame className="w-3 h-3 text-amber-400 fill-amber-400" />
+              {stats.combo}x
+            </span>
           )}
-          <div className="font-mono font-extrabold text-sm text-white">
+          <span className="font-mono font-extrabold text-xs text-white">
             {stats.score.toLocaleString()} <span className="text-[10px] text-amber-300">分</span>
-          </div>
+          </span>
         </div>
       </div>
 
+      {/* 右上角輕巧題目卡（不遮擋中央角色） */}
       <div
-        className={`relative rounded-2xl bg-slate-950/85 backdrop-blur-xl border p-3.5 shadow-2xl transition-colors ${
+        className={`rounded-2xl bg-slate-950/75 backdrop-blur-md border px-3 py-2.5 shadow-xl transition-colors ${
           isUrgent
-            ? 'border-rose-500/75 shadow-rose-500/20'
+            ? 'border-rose-500/75'
             : holdProgress > 0.25
-            ? 'border-emerald-400/75 shadow-emerald-500/20'
-            : 'border-amber-400/45'
+            ? 'border-emerald-400/75'
+            : 'border-amber-400/40'
         }`}
       >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-red-600/30 to-amber-500/25 border border-white/15 flex items-center justify-center text-2xl shadow-inner">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-xl shrink-0">
               {challenge.icon}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                    challenge.category === '手勢互動'
-                      ? 'bg-amber-500/25 text-amber-200 border border-amber-400/30'
-                      : challenge.category === '校園禮儀'
-                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/30'
-                      : 'bg-sky-500/25 text-sky-200 border border-sky-400/30'
-                  }`}
-                >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200">
                   {challenge.category}
                 </span>
                 <span
-                  className={`text-xs font-mono font-bold ${
+                  className={`text-[11px] font-mono font-bold ${
                     isUrgent ? 'text-rose-400 animate-pulse' : 'text-slate-300'
                   }`}
                 >
-                  限時 {taskTimeLeft.toFixed(1)}s
+                  {taskTimeLeft.toFixed(1)}s
                 </span>
               </div>
-              <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
-                {challenge.title}
-              </h3>
-              <p className="text-xs text-slate-300">{challenge.subtitle}</p>
+              <h3 className="text-sm font-extrabold text-white truncate">{challenge.title}</h3>
+              <p className="text-[11px] text-slate-300 truncate">{challenge.subtitle}</p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={onSkip}
-            title="換下一題（微扣 8% 活力值）"
-            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition"
+            title="換下一題"
+            className="shrink-0 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition"
           >
             <SkipForward className="w-3.5 h-3.5" />
-            換題
           </button>
         </div>
 
-        <div className="mt-3 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-slate-300">
-              AI 動作吻合度：<strong className="text-amber-300">{Math.round(matchRatio * 100)}%</strong>
+        <div className="mt-2 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-300">
+            <span>
+              吻合度 <strong className="text-amber-300">{Math.round(matchRatio * 100)}%</strong>
             </span>
-            <span className="text-slate-300">
-              維持達標進度：
-              <strong className="text-emerald-300">{Math.round(holdProgress * 100)}%</strong>
-              {challenge.holdDurationMs >= 1000 && (
-                <span className="text-slate-400 ml-1">
-                  ({((holdProgress * challenge.holdDurationMs) / 1000).toFixed(1)}s /{' '}
-                  {(challenge.holdDurationMs / 1000).toFixed(1)}s)
-                </span>
-              )}
+            <span>
+              達標 <strong className="text-emerald-300">{Math.round(holdProgress * 100)}%</strong>
             </span>
           </div>
 
-          <div className="h-2.5 w-full rounded-full bg-slate-800/90 overflow-hidden p-0.5 border border-white/10">
+          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-lime-300 transition-all duration-75"
-              style={{ width: `${Math.max(matchRatio * 30, holdProgress * 100)}%` }}
+              className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-75"
+              style={{ width: `${Math.max(matchRatio * 25, holdProgress * 100)}%` }}
             />
           </div>
 
           <div className="h-1 w-full rounded-full bg-slate-900 overflow-hidden">
             <div
               className={`h-full transition-all duration-75 ${
-                isUrgent ? 'bg-rose-500' : 'bg-amber-400/85'
+                isUrgent ? 'bg-rose-500' : 'bg-amber-400/80'
               }`}
               style={{ width: `${taskPct}%` }}
             />
@@ -181,14 +170,14 @@ export default function ChallengeBanner({
       {feedback && (
         <div
           key={feedback.id}
-          className={`mx-auto w-fit px-4 py-1.5 rounded-full text-xs font-extrabold border backdrop-blur-md shadow-lg animate-pop-in ${
+          className={`ml-auto w-fit px-3 py-1 rounded-full text-[11px] font-extrabold border backdrop-blur-md shadow animate-pop-in ${
             feedback.type === 'success'
-              ? 'bg-emerald-500/30 border-emerald-400/60 text-emerald-100'
-              : 'bg-rose-500/30 border-rose-400/60 text-rose-100'
+              ? 'bg-emerald-500/35 border-emerald-400/60 text-emerald-100'
+              : 'bg-rose-500/35 border-rose-400/60 text-rose-100'
           }`}
         >
           <span>{feedback.text}</span>
-          <span className="ml-2 font-medium opacity-95">{feedback.subtext}</span>
+          <span className="ml-1.5 font-medium opacity-95">{feedback.subtext}</span>
         </div>
       )}
     </div>

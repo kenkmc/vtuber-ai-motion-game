@@ -352,7 +352,7 @@ export default function VTuberCanvas({
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ position: [0, 0.16, 1.72], fov: 37 }}
+        camera={{ position: [0, 0.14, 1.9], fov: 38 }}
         gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
         onCreated={({ gl }) => {
           gl.domElement.dataset.vtuberCanvas = 'true';
