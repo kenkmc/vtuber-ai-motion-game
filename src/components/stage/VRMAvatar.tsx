@@ -11,6 +11,7 @@ import { clamp, damp } from '@/lib/motionFilter';
 interface VRMAvatarProps {
   url: string;
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
   combo?: number;
   onLoaded?: (modelName: string) => void;
   onError?: (errMsg: string) => void;
@@ -279,6 +280,7 @@ function driveArmAndFingers1To1(
 export default function VRMAvatar({
   url,
   trackingRef,
+  aiSpeechRef,
   combo = 0,
   onLoaded,
   onError,
@@ -403,12 +405,15 @@ export default function VRMAvatar({
       em.setValue('blinkRight', expressions.blinkLeft);
       em.setValue('blinkLeft', expressions.blinkRight);
 
+      const aiSpeaking = Boolean(aiSpeechRef?.current?.speaking);
+      const aiMouth = aiSpeaking ? aiSpeechRef?.current?.mouthOpen ?? 0 : 0;
+
       // 正規化母音總權重，避免大嘴說話時多組母音疊加破圖
-      let vAa = expressions.mouthOpen * 0.95;
+      let vAa = Math.max(expressions.mouthOpen * 0.95, aiMouth * 0.8);
       let vOu = expressions.mouthPucker * 0.88;
-      let vOh = expressions.mouthOh * 0.72;
+      let vOh = Math.max(expressions.mouthOh * 0.72, aiMouth * 0.24);
       let vIh = expressions.mouthIh * 0.65;
-      let vEe = Math.min(0.62, expressions.mouthSmile * 0.68);
+      let vEe = Math.max(Math.min(0.62, expressions.mouthSmile * 0.68), aiSpeaking ? 0.22 : 0);
       const vowelSum = vAa + vOu + vOh + vIh + vEe;
       if (vowelSum > 1.15) {
         const scale = 1.15 / vowelSum;

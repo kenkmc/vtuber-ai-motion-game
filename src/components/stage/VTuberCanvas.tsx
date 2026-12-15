@@ -5,13 +5,40 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Sparkles as DreiSparkles } from '@react-three/drei';
 import * as THREE from 'three';
 import { CampusSceneId, TrackingFrame } from '@/types/tracking';
+import { BlackboardContent } from '@/types/ai';
 import ProceduralAvatar from './ProceduralAvatar';
 import VRMAvatar from './VRMAvatar';
 
+function wrapChalkText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const chars = Array.from(text);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const ch of chars) {
+    const test = current + ch;
+    if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+      lines.push(current);
+      current = ch;
+      if (lines.length >= maxLines) break;
+    } else {
+      current = test;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+  return lines;
+}
+
 /**
- * 動態產生校園黑板粉筆字與插畫貼圖（免外部字型檔，純客戶端 Canvas 渲染）
+ * 動態產生校園黑板粉筆字與插畫貼圖（支援 OpenRouter AI 即時改寫黑板出題與粉筆重點！）
  */
-function useChalkboardTexture(sceneId: CampusSceneId) {
+function useChalkboardTexture(sceneId: CampusSceneId, blackboard?: BlackboardContent) {
   return useMemo(() => {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
@@ -20,8 +47,9 @@ function useChalkboardTexture(sceneId: CampusSceneId) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
+    const headerTitle = blackboard?.header || '★ JCMKEC 校園 VTuber 互動廣播台 ★';
+
     if (sceneId === 'classroom') {
-      // 經典墨綠教室黑板底色與粉筆擦痕質感
       const grad = ctx.createLinearGradient(0, 0, 1024, 512);
       grad.addColorStop(0, '#1a4736');
       grad.addColorStop(0.5, '#1f5440');
@@ -29,13 +57,12 @@ function useChalkboardTexture(sceneId: CampusSceneId) {
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 1024, 512);
 
-      // 柔和粉筆板擦霧面紋理
       ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
       for (let i = 0; i < 18; i++) {
         ctx.beginPath();
         ctx.ellipse(
-          140 + (i * 53) % 780,
-          110 + (i * 67) % 300,
+          140 + ((i * 53) % 780),
+          110 + ((i * 67) % 300),
           90,
           34,
           (i * 0.3) % Math.PI,
@@ -45,45 +72,118 @@ function useChalkboardTexture(sceneId: CampusSceneId) {
         ctx.fill();
       }
 
-      // 頂部校園電視台標題粉筆字
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(255, 248, 214, 0.92)';
-      ctx.font = 'bold 44px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText('★ JCMKEC 校園 VTuber 互動廣播台 ★', 512, 86);
+      ctx.fillStyle = 'rgba(255, 248, 214, 0.94)';
+      ctx.font = 'bold 42px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.fillText(headerTitle, 512, 84);
 
       ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
       ctx.lineWidth = 3;
       ctx.setLineDash([14, 10]);
       ctx.beginPath();
-      ctx.moveTo(150, 112);
-      ctx.lineTo(874, 112);
+      ctx.moveTo(120, 110);
+      ctx.lineTo(904, 110);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 左右兩側可愛校園粉筆塗鴉（避開中間角色站位！）
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.88)';
-      ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText('📋 今日互動任務：', 56, 185);
-      ctx.font = '24px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.fillText('✌️ 比出勝利 V 手勢', 66, 232);
-      ctx.fillText('👍 給同學熱情比讚', 66, 274);
-      ctx.fillText('👋 揮揮手打招呼', 66, 316);
-      ctx.fillText('😄 保持陽光笑容！', 66, 358);
+      // 左右雙翼排版（完全避開中央 x=375..648 的角色站位，確保粉筆字 100% 清晰不被角色遮住！）
+      if (blackboard?.quizMode) {
+        const qm = blackboard.quizMode;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 27px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText('📚 AI 黑板動捕搶答：', 44, 170);
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(253, 186, 116, 0.9)';
-      ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText('🏫 CAMPUS LIVE', 966, 185);
-      ctx.font = '24px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillStyle = 'rgba(254, 205, 211, 0.88)';
-      ctx.fillText('開放日 AI 動捕體驗 ✨', 966, 232);
-      ctx.fillText('歡迎全校師生同樂！', 966, 274);
-      ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
-      ctx.fillText('♪ 活力滿分 100% ♪', 966, 322);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        const qLines = wrapChalkText(ctx, qm.question, 320, 4);
+        qLines.forEach((ln, idx) => {
+          ctx.fillText(ln, 44, 214 + idx * 36);
+        });
+
+        if (qm.explanation && qm.revealedAnswer) {
+          ctx.fillStyle = '#86efac';
+          ctx.font = 'bold 20px "Segoe UI", "Microsoft JhengHei", sans-serif';
+          const expLines = wrapChalkText(ctx, `💡 ${qm.explanation}`, 325, 3);
+          expLines.forEach((ln, idx) => {
+            ctx.fillText(ln, 44, 370 + idx * 28);
+          });
+        } else {
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
+          ctx.font = '20px "Segoe UI", "Microsoft JhengHei", sans-serif';
+          ctx.fillText('👉 對鏡頭比手勢維持 1 秒作答！', 44, 395);
+        }
+
+        // 右翼顯示 A / B / C 三個手勢選項
+        ctx.fillStyle = '#fdba74';
+        ctx.font = 'bold 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText('🎯 比出手勢選答案：', 655, 170);
+
+        const opts: { key: 'A' | 'B' | 'C'; icon: string; label: string }[] = [
+          { key: 'A', icon: '✌️ A:', label: qm.optionA },
+          { key: 'B', icon: '👍 B:', label: qm.optionB },
+          { key: 'C', icon: '👌 C:', label: qm.optionC },
+        ];
+
+        opts.forEach((opt, idx) => {
+          const yPos = 228 + idx * 62;
+          const isCorrect = qm.revealedAnswer === opt.key;
+          const isChosen = qm.selected === opt.key;
+
+          if (isCorrect) {
+            ctx.fillStyle = 'rgba(34, 197, 94, 0.28)';
+            ctx.fillRect(646, yPos - 32, 342, 46);
+            ctx.fillStyle = '#86efac';
+          } else if (isChosen && qm.revealedAnswer && !isCorrect) {
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
+            ctx.fillRect(646, yPos - 32, 342, 46);
+            ctx.fillStyle = '#fda4af';
+          } else if (isChosen) {
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.24)';
+            ctx.fillRect(646, yPos - 32, 342, 46);
+            ctx.fillStyle = '#fef08a';
+          } else {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          }
+
+          ctx.font = 'bold 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+          const suffix = isCorrect ? ' ⭕' : '';
+          ctx.fillText(`${opt.icon} ${opt.label}${suffix}`, 655, yPos);
+        });
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
+        ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText(blackboard?.leftTitle || '📋 今日互動任務：', 52, 185);
+        ctx.font = '24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        const leftItems = blackboard?.leftLines ?? [
+          '✌️ 比出勝利 V 手勢',
+          '👍 給同學熱情比讚',
+          '👋 揮揮手打招呼',
+          '😄 保持陽光笑容！',
+        ];
+        leftItems.slice(0, 4).forEach((line, idx) => {
+          ctx.fillText(line, 60, 232 + idx * 42);
+        });
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(253, 186, 116, 0.92)';
+        ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText(blackboard?.rightTitle || '🏫 CAMPUS LIVE', 968, 185);
+        ctx.font = '24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        const rightItems = blackboard?.rightLines ?? [
+          '開放日 AI 動捕體驗 ✨',
+          '歡迎全校師生同樂！',
+          '♪ 活力滿分 100% ♪',
+        ];
+        rightItems.slice(0, 4).forEach((line, idx) => {
+          ctx.fillStyle =
+            idx === 2 ? 'rgba(253, 224, 71, 0.88)' : 'rgba(254, 205, 211, 0.9)';
+          ctx.fillText(line, 968, 232 + idx * 44);
+        });
+      }
     } else if (sceneId === 'auditorium') {
-      // 校慶禮堂紅金榮譽背板
       const grad = ctx.createLinearGradient(0, 0, 1024, 512);
       grad.addColorStop(0, '#7f1d1d');
       grad.addColorStop(0.5, '#991b1b');
@@ -99,17 +199,25 @@ function useChalkboardTexture(sceneId: CampusSceneId) {
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 50px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText('🏆 JCMKEC 校慶活力大舞台 🏆', 512, 105);
+      ctx.font = 'bold 48px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.fillText(
+        blackboard?.rightTitle || '🏆 JCMKEC 校慶活力大舞台 🏆',
+        512,
+        105
+      );
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText('SCHOOL SPIRIT • AI VTUBER SHOWCASE', 512, 156);
+      ctx.font = 'bold 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.fillText(
+        blackboard?.quizMode?.question || 'SCHOOL SPIRIT • AI VTUBER SHOWCASE',
+        512,
+        156
+      );
     }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     return tex;
-  }, [sceneId]);
+  }, [sceneId, blackboard]);
 }
 
 function ComboBurstParticles({ burstSeed }: { burstSeed: number }) {
@@ -180,12 +288,14 @@ function ComboBurstParticles({ burstSeed }: { burstSeed: number }) {
 function CampusStageBackdrop({
   sceneId,
   hype,
+  blackboard,
 }: {
   sceneId: CampusSceneId;
   hype: number;
+  blackboard?: BlackboardContent;
 }) {
   const ringRef = useRef<THREE.Mesh>(null);
-  const boardTex = useChalkboardTexture(sceneId);
+  const boardTex = useChalkboardTexture(sceneId, blackboard);
 
   useFrame((_, delta) => {
     if (ringRef.current) {
@@ -326,8 +436,10 @@ function CampusStageBackdrop({
 
 interface VTuberCanvasProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
   vrmUrl: string | null;
   sceneId: CampusSceneId;
+  blackboard?: BlackboardContent;
   combo: number;
   hype: number;
   burstSeed: number;
@@ -337,8 +449,10 @@ interface VTuberCanvasProps {
 
 export default function VTuberCanvas({
   trackingRef,
+  aiSpeechRef,
   vrmUrl,
   sceneId,
+  blackboard,
   combo,
   hype,
   burstSeed,
@@ -377,7 +491,7 @@ export default function VTuberCanvas({
           color={isDaylight ? '#fde68a' : '#38bdf8'}
         />
 
-        <CampusStageBackdrop sceneId={sceneId} hype={hype} />
+        <CampusStageBackdrop sceneId={sceneId} hype={hype} blackboard={blackboard} />
 
         <DreiSparkles
           count={isDaylight ? 26 : 45}
@@ -394,12 +508,17 @@ export default function VTuberCanvas({
           <VRMAvatar
             url={vrmUrl}
             trackingRef={trackingRef}
+            aiSpeechRef={aiSpeechRef}
             combo={combo}
             onLoaded={onVrmLoaded}
             onError={onVrmError}
           />
         ) : (
-          <ProceduralAvatar trackingRef={trackingRef} combo={combo} />
+          <ProceduralAvatar
+            trackingRef={trackingRef}
+            aiSpeechRef={aiSpeechRef}
+            combo={combo}
+          />
         )}
 
         <OrbitControls

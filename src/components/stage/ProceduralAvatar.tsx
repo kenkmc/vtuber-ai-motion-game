@@ -14,15 +14,15 @@ const _qLowerLocal = new THREE.Quaternion();
 
 interface ProceduralAvatarProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
   combo: number;
 }
 
-/**
- * 內建預設二次元 3D VTuber 角色「星野愛莉絲 (Hoshino Iris)」
- * 純程式化 Three.js 幾何建模與骨骼階層驅動，無需任何外部檔案即可開箱即玩，
- * 完整支援左右獨立眨眼、微笑臉紅、張嘴／嘟嘴、挑眉、3D 轉頭歪頭、雙馬尾物理擺動與雙手揮動！
- */
-export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvatarProps) {
+export default function ProceduralAvatar({
+  trackingRef,
+  aiSpeechRef,
+  combo,
+}: ProceduralAvatarProps) {
   const rootRef = useRef<THREE.Group>(null);
   const headGroupRef = useRef<THREE.Group>(null);
   const leftTailRef = useRef<THREE.Group>(null);
@@ -124,12 +124,14 @@ export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvata
       rightBrowRef.current.rotation.z = damp(rightBrowRef.current.rotation.z, -0.08 - browTilt, 18, dt);
     }
 
-    // 6. 嘴巴動態（張嘴、大笑加寬、嘟嘴收攏）
+    // 6. 嘴巴動態（張嘴、大笑加寬、嘟嘴收攏 + AI 語音自動對嘴）
     if (mouthRef.current) {
+      const aiMouth = aiSpeechRef?.current?.speaking ? aiSpeechRef.current.mouthOpen : 0;
+      const openVal = Math.max(expressions.mouthOpen, aiMouth);
       const targetScaleX =
         1 + expressions.mouthSmile * 0.55 - expressions.mouthPucker * 0.52;
       const targetScaleY =
-        0.22 + expressions.mouthOpen * 1.15 + expressions.mouthPucker * 0.32 + expressions.mouthSmile * 0.15;
+        0.22 + openVal * 1.15 + expressions.mouthPucker * 0.32 + expressions.mouthSmile * 0.15;
       mouthRef.current.scale.x = damp(mouthRef.current.scale.x, Math.max(0.35, targetScaleX), 24, dt);
       mouthRef.current.scale.y = damp(mouthRef.current.scale.y, Math.max(0.18, targetScaleY), 24, dt);
     }

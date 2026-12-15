@@ -1,19 +1,30 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera as CameraPhotoIcon,
+  ChevronLeft,
+  ChevronRight,
   CircleDot,
   Eye,
   GraduationCap,
   Mic,
   MicOff,
   Smartphone,
+  Sparkles,
   Square,
   Trophy,
   UploadCloud,
+  Volume2,
+  X,
 } from 'lucide-react';
 import { AppMode, CampusSceneId } from '@/types/tracking';
+import {
+  BlackboardContent,
+  CampusChatReply,
+  CampusQuizQuestion,
+  CampusTeleprompterScript,
+} from '@/types/ai';
 import { useMotionTracking } from '@/hooks/useMotionTracking';
 import { useGameEngine } from '@/hooks/useGameEngine';
 import { CaptureSource, useScreenRecorder } from '@/hooks/useScreenRecorder';
@@ -24,6 +35,7 @@ import ChallengeBanner from '@/components/hud/ChallengeBanner';
 import ControlBar from '@/components/hud/ControlBar';
 import ResultModal from '@/components/hud/ResultModal';
 import RecordingModal from '@/components/hud/RecordingModal';
+import AIAssistantPanel from '@/components/hud/AIAssistantPanel';
 
 export interface PresetAvatarOption {
   id: string;
@@ -35,12 +47,12 @@ export const PRESET_AVATARS: PresetAvatarOption[] = [
   {
     id: 'jcmkec-girl',
     label: '🏃‍♀️ JCMKEC 女同學 (運動服)',
-    url: '/models/jcmkec-girl.vrm',
+    url: '/models/jcmkec-girl.vrm?v=2',
   },
   {
     id: 'jcmkec-boy',
     label: '🏃‍♂️ JCMKEC 男同學 (運動服)',
-    url: '/models/jcmkec-boy.vrm',
+    url: '/models/jcmkec-boy.vrm?v=2',
   },
   {
     id: 'vroid-luna',
@@ -63,7 +75,6 @@ const BUILTIN_VRM_URL = PRESET_AVATARS[0].url!;
 const DEFAULT_AVATAR_NAME = 'JCMKEC 女同學 (運動服)';
 
 export default function VTuberGameApp() {
-  // 預設進入無遮擋的「自由展示 (freecam)」模式，讓角色與校園黑板視野 100% 乾淨開闊！
   const [mode, setMode] = useState<AppMode>('freecam');
   const [cleanHud, setCleanHud] = useState<boolean>(false);
   const [sceneId, setSceneId] = useState<CampusSceneId>('classroom');
@@ -80,6 +91,31 @@ export default function VTuberGameApp() {
   const [avatarName, setAvatarName] = useState<string>(DEFAULT_AVATAR_NAME);
   const [vrmNotice, setVrmNotice] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+
+  // OpenRouter AI 互動狀態
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState<boolean>(false);
+  const [customBoardNotes, setCustomBoardNotes] = useState<{
+    rightTitle?: string;
+    rightLines?: string[];
+  } | null>(null);
+  const [activeQuiz, setActiveQuiz] = useState<CampusQuizQuestion | null>(null);
+  const [quizSelected, setQuizSelected] = useState<'A' | 'B' | 'C' | null>(null);
+  const [quizRevealed, setQuizRevealed] = useState<boolean>(false);
+  const [quizHoldPct, setQuizHoldPct] = useState<number>(0);
+
+  const [teleprompter, setTeleprompter] = useState<{
+    lines: string[];
+    index: number;
+  } | null>(null);
+  const [aiSubtitle, setAiSubtitle] = useState<string | null>(null);
+  const [aiBurstBonus, setAiBurstBonus] = useState<number>(0);
+
+  const aiSpeechRef = useRef<{ speaking: boolean; mouthOpen: number }>({
+    speaking: false,
+    mouthOpen: 0,
+  });
+  const speechStopTimerRef = useRef<number | null>(null);
+  const speechRafRef = useRef<number | null>(null);
 
   const {
     videoRef,
@@ -135,6 +171,226 @@ export default function VTuberGameApp() {
     mode,
   });
 
+  // AI 語音合成朗讀 + 自動驅動 3D VRM 嘴型開合同步
+  const speakWithLipSync = useCallback(
+    (text: string) => {
+      if (typeof window === 'undefined') return;
+      if (speechStopTimerRef.current) window.clearTimeout(speechStopTimerRef.current);
+      if (speechRafRef.current) cancelAnimationFrame(speechRafRef.current);
+
+      const cleanText = text.replace(/\[.*?\]/g, '').trim();
+      if (!cleanText) return;
+
+      setAiSubtitle(cleanText);
+
+      const stopMouth = () => {
+        aiSpeechRef.current.speaking = false;
+        aiSpeechRef.current.mouthOpen = 0;
+        if (speechRafRef.current) {
+          cancelAnimationFrame(speechRafRef.current);
+          speechRafRef.current = null;
+        }
+      };
+
+      const startMouthLoop = () => {
+        aiSpeechRef.current.speaking = true;
+        const startT = performance.now();
+        const tick = (now: number) => {
+          if (!aiSpeechRef.current.speaking) return;
+          const elapsed = (now - startT) / 1000;
+          // 模擬自然說話音節節奏 (4.5Hz + 7.8Hz 疊加包絡)
+          const syllable =
+            Math.max(0, Math.sin(elapsed * 15.5) * 0.55 + Math.sin(elapsed * 24.2) * 0.35 + 0.2);
+          aiSpeechRef.current.mouthOpen = Math.min(0.92, syllable);
+          speechRafRef.current = requestAnimationFrame(tick);
+        };
+        speechRafRef.current = requestAnimationFrame(tick);
+      };
+
+      const estDurationMs = Math.min(14000, Math.max(2500, cleanText.length * 210));
+      startMouthLoop();
+
+      if (!muted && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          const hasEnglishOnly = /^[A-Za-z0-9\s.,?!'"-]+$/.test(cleanText);
+          utter.lang = hasEnglishOnly ? 'en-US' : 'zh-HK';
+          const isBoy = avatarName.includes('男');
+          utter.pitch = isBoy ? 0.96 : 1.14;
+          utter.rate = 1.04;
+          utter.onend = () => {
+            stopMouth();
+          };
+          utter.onerror = () => {
+            stopMouth();
+          };
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+
+      speechStopTimerRef.current = window.setTimeout(() => {
+        stopMouth();
+      }, estDurationMs);
+    },
+    [avatarName, muted]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (speechStopTimerRef.current) window.clearTimeout(speechStopTimerRef.current);
+      if (speechRafRef.current) cancelAnimationFrame(speechRafRef.current);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  // 鎖定 AI 黑板搶答答案
+  const commitQuizAnswer = useCallback(
+    (choice: 'A' | 'B' | 'C', quiz: CampusQuizQuestion) => {
+      setQuizSelected(choice);
+      setQuizRevealed(true);
+      setQuizHoldPct(100);
+
+      if (choice === quiz.answer) {
+        soundFX.playSuccess(2);
+        setAiBurstBonus((b) => b + 1);
+        speakWithLipSync(`答對啦！正確答案是 ${quiz.answer}！${quiz.explanation}`);
+      } else {
+        soundFX.playFail();
+        speakWithLipSync(`差一點點！正確答案是 ${quiz.answer}。${quiz.explanation}`);
+      }
+    },
+    [speakWithLipSync]
+  );
+
+  // 即時監測玩家手勢作答：比 V (✌️) = A、比讚 (👍) = B、比 OK (👌) = C（維持 1 秒即鎖定）
+  useEffect(() => {
+    if (!activeQuiz || quizRevealed) return;
+
+    let holdCandidate: 'A' | 'B' | 'C' | null = null;
+    let holdMs = 0;
+
+    const timer = window.setInterval(() => {
+      const f = trackingRef.current;
+      const g =
+        f.rightHand.visible && f.rightHand.gesture !== 'none'
+          ? f.rightHand.gesture
+          : f.leftHand.visible && f.leftHand.gesture !== 'none'
+          ? f.leftHand.gesture
+          : 'none';
+
+      const detected: 'A' | 'B' | 'C' | null =
+        g === 'peace' ? 'A' : g === 'thumbs_up' ? 'B' : g === 'ok_sign' ? 'C' : null;
+
+      if (detected) {
+        if (detected === holdCandidate) {
+          holdMs += 80;
+        } else {
+          holdCandidate = detected;
+          holdMs = 80;
+        }
+        setQuizSelected(detected);
+        const pct = Math.min(100, Math.round((holdMs / 1000) * 100));
+        setQuizHoldPct(pct);
+
+        if (holdMs >= 1000) {
+          window.clearInterval(timer);
+          commitQuizAnswer(detected, activeQuiz);
+        }
+      } else {
+        holdMs = Math.max(0, holdMs - 120);
+        setQuizHoldPct(Math.round((holdMs / 1000) * 100));
+        if (holdMs === 0) {
+          setQuizSelected(null);
+        }
+      }
+    }, 80);
+
+    return () => window.clearInterval(timer);
+  }, [activeQuiz, commitQuizAnswer, quizRevealed, trackingRef]);
+
+  const handleQuizGenerated = useCallback(
+    (quiz: CampusQuizQuestion) => {
+      setMode('freecam');
+      setSceneId('classroom');
+      setTeleprompter(null);
+      setActiveQuiz(quiz);
+      setQuizSelected(null);
+      setQuizRevealed(false);
+      setQuizHoldPct(0);
+      speakWithLipSync(`請聽題：${quiz.question}。對鏡頭比 V 選 A，比讚選 B，比 OK 選 C！`);
+    },
+    [speakWithLipSync]
+  );
+
+  const handleChatReplied = useCallback(
+    (chat: CampusChatReply) => {
+      setActiveQuiz(null);
+      if (chat.blackboardTitle || chat.blackboardBullets) {
+        setCustomBoardNotes({
+          rightTitle: chat.blackboardTitle ? `✨ ${chat.blackboardTitle}` : undefined,
+          rightLines: chat.blackboardBullets,
+        });
+      }
+      if (status === 'demo') {
+        setDemoPose(chat.pose);
+        window.setTimeout(() => setDemoPose('idle'), 4500);
+      }
+      speakWithLipSync(chat.reply);
+    },
+    [setDemoPose, speakWithLipSync, status]
+  );
+
+  const handleTeleprompterGenerated = useCallback(
+    (script: CampusTeleprompterScript) => {
+      setMode('freecam');
+      setSceneId('classroom');
+      setActiveQuiz(null);
+      setAiSubtitle(null);
+      setCustomBoardNotes({
+        rightTitle: `🎬 ${script.blackboardTitle}`,
+        rightLines: script.blackboardBullets,
+      });
+      setTeleprompter({ lines: script.lines, index: 0 });
+    },
+    []
+  );
+
+  const handleResetBlackboard = useCallback(() => {
+    setActiveQuiz(null);
+    setCustomBoardNotes(null);
+    setTeleprompter(null);
+    setAiSubtitle(null);
+  }, []);
+
+  // 組合傳遞給 3D 教室黑板的即時粉筆內容
+  const blackboardContent = useMemo<BlackboardContent | undefined>(() => {
+    if (activeQuiz) {
+      return {
+        quizMode: {
+          question: activeQuiz.question,
+          optionA: activeQuiz.options.A,
+          optionB: activeQuiz.options.B,
+          optionC: activeQuiz.options.C,
+          selected: quizSelected,
+          revealedAnswer: quizRevealed ? activeQuiz.answer : null,
+          explanation: activeQuiz.explanation,
+        },
+      };
+    }
+    if (customBoardNotes) {
+      return {
+        rightTitle: customBoardNotes.rightTitle,
+        rightLines: customBoardNotes.rightLines,
+      };
+    }
+    return undefined;
+  }, [activeQuiz, customBoardNotes, quizRevealed, quizSelected]);
+
   const formatRecordTimer = (sec: number) => {
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
     const s = String(sec % 60).padStart(2, '0');
@@ -163,6 +419,9 @@ export default function VTuberGameApp() {
     setMuted((prev) => {
       const next = !prev;
       soundFX.muted = next;
+      if (next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       return next;
     });
   }, []);
@@ -245,18 +504,16 @@ export default function VTuberGameApp() {
         </div>
       )}
 
-      {/* 頂部精簡校園電視台品牌與錄影列（位於 3D 舞台上方，不遮擋畫面） */}
+      {/* 頂部精簡校園電視台品牌、AI 互動與錄影列 */}
       {!cleanHud && (
         <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-slate-950/85 border border-white/15 shadow shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-red-600 via-rose-500 to-amber-400 flex items-center justify-center shadow">
               <GraduationCap className="w-4 h-4 text-white" />
             </div>
-            <div>
-              <h1 className="text-xs sm:text-sm font-extrabold tracking-wide bg-gradient-to-r from-amber-200 via-white to-sky-200 bg-clip-text text-transparent">
-                JCMKEC 校園 VTuber 互動廣播台
-              </h1>
-            </div>
+            <h1 className="text-xs sm:text-sm font-extrabold tracking-wide bg-gradient-to-r from-amber-200 via-white to-sky-200 bg-clip-text text-transparent">
+              JCMKEC 校園 VTuber 互動廣播台
+            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -270,6 +527,20 @@ export default function VTuberGameApp() {
                 {vrmNotice}
               </span>
             )}
+
+            {/* OpenRouter 免費 AI 互動按鈕 */}
+            <button
+              type="button"
+              onClick={() => setIsAiPanelOpen((o) => !o)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition shadow ${
+                isAiPanelOpen
+                  ? 'bg-gradient-to-r from-indigo-500 via-purple-500 to-amber-400 text-white border-amber-300/60'
+                  : 'bg-indigo-500/20 hover:bg-indigo-500/35 text-amber-200 border-indigo-400/40'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span>AI 互動</span>
+            </button>
 
             {/* 錄製屏幕與即時傳送至電話控制列 */}
             <div className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-900 border border-white/15">
@@ -354,22 +625,24 @@ export default function VTuberGameApp() {
         </header>
       )}
 
-      {/* 100% 全寬無遮擋 3D 校園舞台（已隱藏右側假留言板，且控制列獨立於畫布外！） */}
+      {/* 100% 全寬無遮擋 3D 校園舞台 */}
       <section className="relative flex-1 min-h-0 rounded-2xl bg-gradient-to-b from-slate-900/80 via-slate-900/85 to-slate-950/95 border border-white/15 shadow-2xl overflow-hidden">
         <div className="absolute inset-0">
           <VTuberCanvas
             trackingRef={trackingRef}
+            aiSpeechRef={aiSpeechRef}
             vrmUrl={vrmUrl}
             sceneId={sceneId}
+            blackboard={blackboardContent}
             combo={stats.combo}
             hype={stats.hype}
-            burstSeed={burstSeed}
+            burstSeed={burstSeed + aiBurstBonus}
             onVrmLoaded={handleVrmLoaded}
             onVrmError={handleVrmError}
           />
         </div>
 
-        {/* 左上角極簡鏡頭膠囊（未開鏡頭時自動收合為單行小標籤） + 右上角挑戰小卡（僅挑戰模式顯示，絕不遮住中間角色臉部） */}
+        {/* 頂部邊緣極簡列：左上角鏡頭膠囊 + (選用) 單行提詞機 + 右上角挑戰或 AI 搶答小卡 */}
         <div className="relative z-10 p-2.5 flex items-start justify-between gap-2 pointer-events-none">
           <div className={`pointer-events-auto ${cleanHud ? 'opacity-0 pointer-events-none' : ''}`}>
             <CameraPreview
@@ -391,6 +664,103 @@ export default function VTuberGameApp() {
             />
           </div>
 
+          {/* 極簡單行懸浮提詞條（緊貼舞台最上緣，絕不遮擋角色臉部！） */}
+          {teleprompter && !cleanHud && (
+            <div className="pointer-events-auto mx-auto max-w-xl px-3 py-1.5 rounded-full bg-slate-950/75 backdrop-blur-md border border-amber-400/40 shadow-lg flex items-center gap-2 text-xs">
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold shrink-0">
+                提詞 {teleprompter.index + 1}/{teleprompter.lines.length}
+              </span>
+              <span className="font-bold text-amber-100 truncate">
+                {teleprompter.lines[teleprompter.index]}
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTeleprompter((p) =>
+                      p ? { ...p, index: Math.max(0, p.index - 1) } : null
+                    )
+                  }
+                  className="p-1 rounded-full hover:bg-white/15 text-slate-200"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTeleprompter((p) =>
+                      p
+                        ? { ...p, index: Math.min(p.lines.length - 1, p.index + 1) }
+                        : null
+                    )
+                  }
+                  className="p-1 rounded-full hover:bg-white/15 text-slate-200"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTeleprompter(null)}
+                  className="p-1 rounded-full hover:bg-white/15 text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 右上角：AI 黑板搶答極簡互動列（題目寫在身後 3D 黑板上，此處僅提供手勢進度與滑鼠備用按鈕） */}
+          {activeQuiz && mode === 'freecam' && !cleanHud && (
+            <div className="pointer-events-auto ml-auto px-3 py-1.5 rounded-2xl bg-slate-950/75 backdrop-blur-md border border-emerald-400/40 shadow-lg flex items-center gap-2 text-xs">
+              <span className="font-bold text-emerald-300 hidden sm:inline">
+                {quizRevealed
+                  ? quizSelected === activeQuiz.answer
+                    ? '🎉 答對了！'
+                    : `正確答案：${activeQuiz.answer}`
+                  : quizSelected
+                  ? `辨識 ${quizSelected} (${quizHoldPct}%)`
+                  : '比手勢作答：'}
+              </span>
+              {(['A', 'B', 'C'] as const).map((optKey) => {
+                const icon = optKey === 'A' ? '✌️A' : optKey === 'B' ? '👍B' : '👌C';
+                const isAns = quizRevealed && activeQuiz.answer === optKey;
+                const isSel = quizSelected === optKey;
+                return (
+                  <button
+                    key={optKey}
+                    type="button"
+                    disabled={quizRevealed}
+                    onClick={() => commitQuizAnswer(optKey, activeQuiz)}
+                    className={`px-2 py-0.5 rounded-lg font-extrabold text-[11px] border transition ${
+                      isAns
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-300'
+                        : isSel
+                        ? 'bg-amber-400 text-slate-950 border-amber-200'
+                        : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
+                    }`}
+                  >
+                    {icon}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setIsAiPanelOpen(true)}
+                className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-500/30 hover:bg-indigo-500/45 text-indigo-100"
+              >
+                出新題
+              </button>
+              <button
+                type="button"
+                onClick={handleResetBlackboard}
+                className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white"
+                title="結束黑板問答"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {mode === 'game' && !cleanHud && (
             <div className="pointer-events-auto ml-auto">
               <ChallengeBanner
@@ -408,6 +778,21 @@ export default function VTuberGameApp() {
             </div>
           )}
         </div>
+
+        {/* 舞台最底緣單行 AI 語音字幕膠囊（位於腰部以下最下緣，不遮擋臉與手勢） */}
+        {aiSubtitle && !cleanHud && (
+          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 max-w-2xl px-3.5 py-1.5 rounded-full bg-slate-950/78 backdrop-blur-md border border-amber-400/35 text-xs text-amber-100 shadow-lg flex items-center gap-2">
+            <Volume2 className="w-3.5 h-3.5 text-amber-300 shrink-0 animate-pulse" />
+            <span className="truncate font-medium">{aiSubtitle}</span>
+            <button
+              type="button"
+              onClick={() => setAiSubtitle(null)}
+              className="text-slate-400 hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {isRecording && (
           <div className="absolute bottom-3 right-3 z-20 px-3 py-1 rounded-full bg-red-600/90 backdrop-blur-md border border-red-300/50 text-xs font-extrabold text-white shadow-lg flex items-center gap-2 pointer-events-none">
@@ -428,7 +813,7 @@ export default function VTuberGameApp() {
         )}
       </section>
 
-      {/* 底部獨立單行控制列（不疊加於 3D 舞台畫面上！） */}
+      {/* 底部獨立單行控制列 */}
       {!cleanHud && (
         <ControlBar
           mode={mode}
@@ -461,6 +846,17 @@ export default function VTuberGameApp() {
           onHideHud={() => setCleanHud(true)}
         />
       )}
+
+      {/* OpenRouter 免費 AI 互動抽屜 */}
+      <AIAssistantPanel
+        isOpen={isAiPanelOpen}
+        avatarName={avatarName}
+        onClose={() => setIsAiPanelOpen(false)}
+        onQuizGenerated={handleQuizGenerated}
+        onChatReplied={handleChatReplied}
+        onTeleprompterGenerated={handleTeleprompterGenerated}
+        onResetBlackboard={handleResetBlackboard}
+      />
 
       {mode === 'game' && gamePhase === 'result' && (
         <ResultModal

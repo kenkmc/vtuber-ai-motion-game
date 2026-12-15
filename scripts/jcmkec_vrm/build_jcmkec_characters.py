@@ -237,33 +237,65 @@ def build_full_length_track_pants(body_obj: bpy.types.Object, arm_obj: bpy.types
     for _ in range(4):
         bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=False)
 
-    # Compute leg centerline y(z) for left and right leg to inflate radially into loose track pants
+    # Compute leg centerline (cx, cy) smoothly up to z=0.855 so inner thighs inflate INWARD
+    # (closing the VRoid groin gap instead of prying inner-thigh vertices outward!)
     bm.verts.ensure_lookup_table()
     for v in bm.verts:
         z = v.co.z
         is_left = v.co.x >= 0.0
-        cx = 0.075 if is_left else -0.075
-        # Approximate leg axis Y in Blender (+Y shifts slightly back at calf ~ +0.032)
-        t_down = max(0.0, min(1.0, (0.85 - z) / 0.74))
-        cy = 0.002 + 0.032 * math.sin(min(1.0, t_down * 1.15) * math.pi * 0.72)
+        leg_sgn = 1.0 if is_left else -1.0
 
-        if z > 0.76:
-            # Pelvis/hips region: radial from (0, 0)
-            rad_vec = Vector((v.co.x, v.co.y, 0.0))
-        else:
-            rad_vec = Vector((v.co.x - cx, v.co.y - cy, 0.0))
+        # Smooth transition from leg axis (±0.075) below z=0.835 to pelvis center (0.0) above z=0.885
+        pelvis_blend = max(0.0, min(1.0, (z - 0.835) / 0.050))
+        cx = leg_sgn * 0.075 * (1.0 - pelvis_blend)
+
+        t_down = max(0.0, min(1.0, (0.85 - z) / 0.74))
+        cy = (0.002 + 0.032 * math.sin(min(1.0, t_down * 1.15) * math.pi * 0.72)) * (1.0 - pelvis_blend)
+
+        rad_vec = Vector((v.co.x - cx, v.co.y - cy, 0.0))
         r_len = rad_vec.length
         if r_len > 1e-5:
             rad_dir = rad_vec / r_len
-            # Jogger inflation profile: snug at waist (0.88) & ankle cuff (0.095), loose +15mm along leg!
             cuff_t = max(0.0, min(1.0, (z - 0.095) / 0.055))
-            waist_t = max(0.0, min(1.0, (0.895 - z) / 0.075))
-            jogger_puff = 0.0045 + 0.0135 * min(cuff_t, waist_t)
-            # Extra loose lower-leg jogger drape around shin/ankle (0.14 .. 0.42)
+            waist_t = max(0.0, min(1.0, (0.895 - z) / 0.065))
+            jogger_puff = 0.0050 + 0.0140 * min(cuff_t, waist_t)
             if 0.13 < z < 0.46:
                 jogger_puff += 0.0055 * math.sin(((z - 0.13) / 0.33) * math.pi)
-            v.co.x += rad_dir.x * jogger_puff
-            v.co.y += rad_dir.y * jogger_puff
+
+            new_x = v.co.x + rad_dir.x * jogger_puff
+            new_y = v.co.y + rad_dir.y * jogger_puff
+
+            # Relax anatomical groin cleft (z in [0.735, 0.865], inner side |x| < 0.065) into a realistic
+            # loose track-pants front/back rise so there is zero diamond hole under the PE shirt hem!
+            if 0.725 <= z <= 0.875 and (new_x * leg_sgn) < 0.055:
+                rise_z = math.sin(max(0.0, min(1.0, (z - 0.725) / 0.150)) * math.pi)
+                shirt_tuck = 1.0 - 0.55 * max(0.0, min(1.0, (z - 0.810) / 0.035))
+                inner_t = max(0.0, min(1.0, (0.055 - (new_x * leg_sgn)) / 0.055))
+                pull_to_seam = rise_z * inner_t
+                # Pull inner rise seam flush to ±0.0012m at center & drape front/back smoothly outward
+                target_seam_x = leg_sgn * (0.0012 + 0.006 * max(0.0, (0.765 - z) / 0.04))
+                new_x = new_x * (1.0 - 0.88 * pull_to_seam) + target_seam_x * (0.88 * pull_to_seam)
+                if abs(new_y) < 0.065:
+                    y_sgn = -1.0 if new_y <= 0.0 else 1.0
+                    min_drape_y = 0.052 * rise_z * inner_t * shirt_tuck
+                    if abs(new_y) < min_drape_y:
+                        new_y = y_sgn * (abs(new_y) * 0.35 + min_drape_y * 0.65)
+
+            # Prevent left/right inner leg meshes from crossing past the midline x=0
+            if (v.co.x * leg_sgn) > 0.0005 and (new_x * leg_sgn) < 0.0010:
+                new_x = leg_sgn * 0.0010
+
+            v.co.x = new_x
+            v.co.y = new_y
+
+    # Add an internal black athletic crotch/rise gusset block (z=0.748..0.865) inside the pants waist
+    # so even under extreme hip/leg animations, zero background pixels can ever peek through!
+    gusset_verts = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+    gusset_set = set(gusset_verts)
+    for gv in gusset_verts:
+        gv.co.x *= 0.044   # spans x in [-0.022, +0.022]
+        gv.co.y = gv.co.y * 0.104 - 0.004  # spans y in [-0.056, +0.048] safely inside front/back pants fabric
+        gv.co.z = 0.806 + gv.co.z * 0.106  # spans z in [0.753, 0.859], bottom tucked cleanly under shirt & rise!
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
@@ -271,6 +303,10 @@ def build_full_length_track_pants(body_obj: bpy.types.Object, arm_obj: bpy.types
     uv_layer = bm.loops.layers.uv.verify()
     for f in bm.faces:
         f.material_index = 0
+        if all(lp.vert in gusset_set for lp in f.loops):
+            for lp in f.loops:
+                lp[uv_layer].uv = (0.04, 0.92)
+            continue
         f_center = f.calc_center_median()
         is_left_face = f_center.x >= 0.0
         cx = 0.076 if is_left_face else -0.076
@@ -301,6 +337,13 @@ def build_full_length_track_pants(body_obj: bpy.types.Object, arm_obj: bpy.types
 
     bm.to_mesh(pants_mesh)
     bm.free()
+
+    # Ensure gusset vertices (which have no inherited vertex groups yet) are weighted to J_Bip_C_Hips!
+    hips_vg = pants_obj.vertex_groups.get("J_Bip_C_Hips")
+    if hips_vg:
+        for v in pants_mesh.vertices:
+            if len(v.groups) == 0:
+                hips_vg.add([v.index], 1.0, "REPLACE")
 
     pants_mesh.materials.clear()
     pants_mesh.materials.append(mat)

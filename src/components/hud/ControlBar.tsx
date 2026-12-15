@@ -263,7 +263,7 @@ export default function ControlBar({
           {currentVrmUrl && !currentVrmUrl.startsWith('blob:') && (
             <a
               href={currentVrmUrl}
-              download={currentVrmUrl.split('/').pop() || 'jcmkec-avatar.vrm'}
+              download={currentVrmUrl.split('?')[0].split('/').pop() || 'jcmkec-avatar.vrm'}
               className="flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/35 transition"
               title="下載目前使用中的 .vrm 模型檔"
             >
