@@ -13,8 +13,11 @@
     "@pixiv/three-vrm": "^3.3.0",
     "@react-three/drei": "^10.0.0",
     "@react-three/fiber": "^9.0.0",
+    "@types/qrcode": "^1.5.6",
     "lucide-react": "^0.475.0",
     "next": "latest",
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.173.0"

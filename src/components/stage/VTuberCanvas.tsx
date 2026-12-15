@@ -353,7 +353,10 @@ export default function VTuberCanvas({
         shadows
         dpr={[1, 2]}
         camera={{ position: [0, 0.16, 1.72], fov: 37 }}
-        gl={{ antialias: true, alpha: true }}
+        gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
+        onCreated={({ gl }) => {
+          gl.domElement.dataset.vtuberCanvas = 'true';
+        }}
       >
         {/* 陽光教室／禮堂採用明亮柔和自然打光，晚會模式採用舞台輪廓光 */}
         <ambientLight intensity={isDaylight ? 1.45 : 1.15} />

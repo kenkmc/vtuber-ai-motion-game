@@ -1,10 +1,21 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { GraduationCap, Trophy, UploadCloud } from 'lucide-react';
+import {
+  Camera as CameraPhotoIcon,
+  CircleDot,
+  GraduationCap,
+  Mic,
+  MicOff,
+  Smartphone,
+  Square,
+  Trophy,
+  UploadCloud,
+} from 'lucide-react';
 import { AppMode, CampusSceneId } from '@/types/tracking';
 import { useMotionTracking } from '@/hooks/useMotionTracking';
 import { useGameEngine } from '@/hooks/useGameEngine';
+import { CaptureSource, useScreenRecorder } from '@/hooks/useScreenRecorder';
 import { soundFX } from '@/lib/soundEffects';
 import VTuberCanvas from '@/components/stage/VTuberCanvas';
 import CameraPreview from '@/components/camera/CameraPreview';
@@ -12,6 +23,7 @@ import ChallengeBanner from '@/components/hud/ChallengeBanner';
 import LiveChatPanel from '@/components/hud/LiveChatPanel';
 import ControlBar from '@/components/hud/ControlBar';
 import ResultModal from '@/components/hud/ResultModal';
+import RecordingModal from '@/components/hud/RecordingModal';
 
 export interface PresetAvatarOption {
   id: string;
@@ -100,6 +112,41 @@ export default function VTuberGameApp() {
     skipChallenge,
     sendUserChat,
   } = useGameEngine({ mode, trackingRef, sensitivity });
+
+  const {
+    isRecording,
+    recordingSec,
+    captureSource,
+    setCaptureSource,
+    includeMic,
+    setIncludeMic,
+    capturedMedia,
+    isShareModalOpen,
+    setIsShareModalOpen,
+    recorderError,
+    clearRecorderError,
+    startRecording,
+    stopRecording,
+    takeSnapshot,
+  } = useScreenRecorder({
+    avatarName,
+    score: stats.score,
+    combo: stats.combo,
+    cheerStars: stats.cheerStarsTotal,
+    mode,
+  });
+
+  const formatRecordTimer = (sec: number) => {
+    const m = String(Math.floor(sec / 60)).padStart(2, '0');
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  useEffect(() => {
+    if (!recorderError) return;
+    const timer = window.setTimeout(() => clearRecorderError(), 5000);
+    return () => window.clearTimeout(timer);
+  }, [recorderError, clearRecorderError]);
 
   useEffect(() => {
     startDemoMode();
@@ -215,12 +262,91 @@ export default function VTuberGameApp() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {recorderError && (
+            <span className="px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 font-medium animate-pop-in">
+              {recorderError}
+            </span>
+          )}
           {vrmNotice && (
             <span className="px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-medium animate-pop-in">
               {vrmNotice}
             </span>
           )}
+
+          {/* 錄製屏幕與即時傳送至電話控制列 */}
+          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-900/95 border border-white/15">
+            <select
+              aria-label="選擇錄製範圍"
+              disabled={isRecording}
+              value={captureSource}
+              onChange={(e) => setCaptureSource(e.target.value as CaptureSource)}
+              className="px-2 py-1 rounded-xl text-[11px] font-bold bg-slate-800 text-slate-200 border border-white/10 focus:outline-none disabled:opacity-50 cursor-pointer"
+              title="舞台直錄：免彈窗一鍵錄製 3D 角色與浮水印；全螢幕：錄製完整網頁或桌面"
+            >
+              <option value="stage">🎬 舞台直錄</option>
+              <option value="screen">🖥️ 全螢幕錄製</option>
+            </select>
+
+            <button
+              type="button"
+              disabled={isRecording}
+              onClick={() => setIncludeMic((m) => !m)}
+              title={includeMic ? '已開啟麥克風收音' : '點擊開啟麥克風同步收音'}
+              className={`px-2 py-1 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition disabled:opacity-50 ${
+                includeMic
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+              }`}
+            >
+              {includeMic ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              <span className="hidden md:inline">收音</span>
+            </button>
+
+            {isRecording ? (
+              <button
+                type="button"
+                onClick={stopRecording}
+                className="px-3 py-1 rounded-xl text-xs font-extrabold bg-gradient-to-r from-red-600 to-rose-500 text-white shadow shadow-red-500/40 flex items-center gap-1.5 animate-pulse"
+              >
+                <Square className="w-3.5 h-3.5 fill-white" />
+                <span>停止 {formatRecordTimer(recordingSec)}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => startRecording()}
+                className="px-3 py-1 rounded-xl text-xs font-extrabold bg-gradient-to-r from-red-600 via-rose-500 to-amber-500 hover:opacity-95 text-white shadow flex items-center gap-1.5 transition"
+              >
+                <CircleDot className="w-3.5 h-3.5" />
+                <span>錄製屏幕</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isRecording}
+              onClick={takeSnapshot}
+              title="拍攝高清紀念照並掃碼傳至電話"
+              className="px-2.5 py-1 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-amber-200 border border-white/15 flex items-center gap-1 transition disabled:opacity-40"
+            >
+              <CameraPhotoIcon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">拍照</span>
+            </button>
+
+            {capturedMedia && !isRecording && (
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(true)}
+                className="px-2.5 py-1 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow flex items-center gap-1 transition"
+                title="開啟 QR Code 將最新錄影／紀念照即時傳送至手機"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>傳至電話</span>
+              </button>
+            )}
+          </div>
+
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 font-semibold">
             <Trophy className="w-3.5 h-3.5 text-amber-300" />
             <span>校內最高分：{stats.highScore.toLocaleString()}</span>
@@ -290,6 +416,13 @@ export default function VTuberGameApp() {
             )}
           </div>
 
+          {isRecording && (
+            <div className="absolute top-3 right-3 z-20 px-3 py-1 rounded-full bg-red-600/90 backdrop-blur-md border border-red-300/50 text-xs font-extrabold text-white shadow-lg flex items-center gap-2 pointer-events-none">
+              <span className="w-2.5 h-2.5 rounded-full bg-white animate-ping" />
+              <span>REC {formatRecordTimer(recordingSec)}</span>
+            </div>
+          )}
+
           <div className="relative z-10 p-3">
             <ControlBar
               mode={mode}
@@ -338,6 +471,17 @@ export default function VTuberGameApp() {
           stats={stats}
           onPlayAgain={startGame}
           onBackToFreeCam={() => setMode('freecam')}
+        />
+      )}
+
+      {isShareModalOpen && capturedMedia && (
+        <RecordingModal
+          media={capturedMedia}
+          onClose={() => setIsShareModalOpen(false)}
+          onRecordAgain={() => {
+            setIsShareModalOpen(false);
+            startRecording();
+          }}
         />
       )}
     </main>
