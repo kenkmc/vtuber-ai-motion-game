@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FaceLandmarker, HandLandmarker } from '@mediapipe/tasks-vision';
+import type { FaceLandmarker, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import {
   CameraStatus,
   DemoPoseKey,
@@ -18,6 +18,12 @@ import {
   extractEulerFromMatrix,
   smoothTrackingFrame,
 } from '@/lib/motionFilter';
+import {
+  buildDemoHandKinematics,
+  createNeutralTorsoKinematics,
+  solveHandOrientationAndFingers,
+  solvePoseTorsoAndArms,
+} from '@/lib/kinematics';
 
 const MEDIAPIPE_WASM_URL =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
@@ -25,6 +31,8 @@ const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 const DEBUG_FACE_INDICES = [
   10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378,
@@ -40,19 +48,19 @@ function dist2D(a: { x: number; y: number }, b: { x: number; y: number }): numbe
 }
 
 /**
- * 依據 MediaPipe 21 個手部關鍵點辨識手勢：
- * 支援 ✌️ V字手勢 (peace)、👍 比讚 (thumbs_up)、👌 OK手勢 (ok_sign)、✊ 握拳 (fist)、👋 揮手 (wave)、🖐️ 張掌 (open_palm)
+ * 依據 MediaPipe 21 個手部關鍵點辨識手勢標籤（僅供挑戰任務計分與提示徽章使用，
+ * 角色骨骼與五指皆由 3D 連續關鍵點 1:1 真實驅動，不使用預設罐頭動作！）
  */
 function classifyHandGesture(
   lm: { x: number; y: number; z: number }[],
   waveEnergy: number
-): { gesture: HandGesture; openness: number } {
+): { gesture: HandGesture; openness: number; palmScale: number } {
   const palmSize = Math.max(0.035, dist2D(lm[0], lm[9]));
 
   const isFingerExtended = (pipIdx: number, tipIdx: number) => {
     const dTip = dist2D(lm[0], lm[tipIdx]);
     const dPip = dist2D(lm[0], lm[pipIdx]);
-    return dTip > dPip * 1.1 && dTip > palmSize * 1.32;
+    return dTip > dPip * 1.1 && dTip > palmSize * 1.3;
   };
 
   const isFingerCurled = (pipIdx: number, tipIdx: number) => {
@@ -80,7 +88,7 @@ function classifyHandGesture(
   // 1. 👌 OK 手勢：拇指尖 (4) 與食指尖 (8) 捏合，且中指／無名指伸直
   const thumbIndexDist = dist2D(lm[4], lm[8]);
   if (thumbIndexDist < palmSize * 0.44 && middleExt && ringExt) {
-    return { gesture: 'ok_sign', openness };
+    return { gesture: 'ok_sign', openness, palmScale: palmSize };
   }
 
   // 2. ✌️ 勝利 V 字手勢：食指與中指伸直分開，無名指與小指彎曲收起
@@ -89,36 +97,52 @@ function classifyHandGesture(
     middleExt &&
     ringCurl &&
     pinkyCurl &&
-    dist2D(lm[8], lm[12]) > palmSize * 0.16
+    dist2D(lm[8], lm[12]) > palmSize * 0.15
   ) {
-    return { gesture: 'peace', openness };
+    return { gesture: 'peace', openness, palmScale: palmSize };
   }
 
-  // 3. 👍 比讚大拇指：四指彎曲收攏，大拇指朝上伸展
+  // 3. 🤘 搖滾／愛你手勢：食指與小指伸直，中指與無名指彎曲
+  if (indexExt && pinkyExt && middleCurl && ringCurl) {
+    return { gesture: 'rock', openness, palmScale: palmSize };
+  }
+
+  // 4. ☝️ 單指指向：僅食指伸直，中指／無名指／小指皆彎曲
+  if (indexExt && middleCurl && ringCurl && pinkyCurl) {
+    return { gesture: 'point', openness, palmScale: palmSize };
+  }
+
+  // 5. 🤙 六六大順 (Shaka)：大拇指與小指伸展，食中無名三指彎曲
+  const thumbSpread = dist2D(lm[4], lm[5]) > palmSize * 0.52;
+  if (thumbSpread && pinkyExt && indexCurl && middleCurl && ringCurl) {
+    return { gesture: 'call_me', openness, palmScale: palmSize };
+  }
+
+  // 6. 👍 比讚大拇指：四指彎曲收攏，大拇指朝上伸展
   const allFourCurled = indexCurl && middleCurl && ringCurl && pinkyCurl;
   const thumbUpward =
     lm[4].y < lm[3].y &&
     lm[4].y < lm[2].y - palmSize * 0.14 &&
     dist2D(lm[4], lm[5]) > palmSize * 0.44;
   if (allFourCurled && thumbUpward) {
-    return { gesture: 'thumbs_up', openness: 0.15 };
+    return { gesture: 'thumbs_up', openness: 0.15, palmScale: palmSize };
   }
 
-  // 4. ✊ 握拳加油：四指彎曲且拇指未單獨上豎
+  // 7. ✊ 握拳加油：四指彎曲且拇指未單獨上豎
   if (allFourCurled) {
-    return { gesture: 'fist', openness: 0.08 };
+    return { gesture: 'fist', openness: 0.08, palmScale: palmSize };
   }
 
-  // 5. 👋 揮手 / 🖐️ 張開手掌
+  // 8. 👋 揮手 / 🖐️ 張開手掌
   const extCount = [indexExt, middleExt, ringExt, pinkyExt].filter(Boolean).length;
   if (extCount >= 3) {
     if (waveEnergy > 0.3) {
-      return { gesture: 'wave', openness: Math.max(0.75, openness) };
+      return { gesture: 'wave', openness: Math.max(0.75, openness), palmScale: palmSize };
     }
-    return { gesture: 'open_palm', openness: Math.max(0.75, openness) };
+    return { gesture: 'open_palm', openness: Math.max(0.75, openness), palmScale: palmSize };
   }
 
-  return { gesture: 'none', openness };
+  return { gesture: 'none', openness, palmScale: palmSize };
 }
 
 export function formatGestureBadge(left: HandState, right: HandState): string | null {
@@ -147,11 +171,20 @@ export function formatGestureBadge(left: HandState, right: HandState): string | 
       return '👌 OK 沒問題';
     case 'fist':
       return '✊ 握拳加油';
+    case 'point':
+      return '☝️ 單指指向 (1:1)';
+    case 'rock':
+      return '🤘 搖滾手勢 (1:1)';
+    case 'call_me':
+      return '🤙 六六手勢 (1:1)';
     case 'wave':
       return '👋 熱情揮手';
     case 'open_palm':
-      return '🖐️ 舉手互動';
+      return '🖐️ 張掌追蹤 (1:1)';
     default:
+      if (right.visible || left.visible) {
+        return '✋ 五指 1:1 即時同步';
+      }
       return null;
   }
 }
@@ -166,6 +199,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
   const streamRef = useRef<MediaStream | null>(null);
   const faceLandmarkerRef = useRef<FaceLandmarker | null>(null);
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
+  const poseLandmarkerRef = useRef<PoseLandmarker | null>(null);
 
   const trackingRef = useRef<TrackingFrame>(createDefaultTrackingFrame());
   const demoPoseRef = useRef<DemoPoseKey>('idle');
@@ -174,6 +208,8 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fps, setFps] = useState<number>(0);
   const [hasFace, setHasFace] = useState<boolean>(false);
+  const [hasPose, setHasPose] = useState<boolean>(false);
+  const [hasHands, setHasHands] = useState<boolean>(false);
   const [gestureBadge, setGestureBadge] = useState<string | null>(null);
   const [demoPose, setDemoPoseState] = useState<DemoPoseKey>('idle');
 
@@ -193,6 +229,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     rightWave: number;
     prevPitch: number | null;
     nodEnergy: number;
+    prevSingleSide: 'left' | 'right';
   }>({
     leftPrevX: null,
     rightPrevX: null,
@@ -200,6 +237,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     rightWave: 0,
     prevPitch: null,
     nodEnergy: 0,
+    prevSingleSide: 'right',
   });
 
   const setDemoPose = useCallback((pose: DemoPoseKey) => {
@@ -222,7 +260,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     setStatus('loading_model');
 
     const visionModule = await import('@mediapipe/tasks-vision');
-    const { FilesetResolver, FaceLandmarker, HandLandmarker } = visionModule;
+    const { FilesetResolver, FaceLandmarker, HandLandmarker, PoseLandmarker } = visionModule;
     const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
 
     const createFace = async (delegate: 'GPU' | 'CPU') =>
@@ -241,14 +279,31 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         numHands: 2,
       });
 
+    const createPose = async (delegate: 'GPU' | 'CPU') =>
+      PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+      }).catch(() => null);
+
     try {
-      const [face, hand] = await Promise.all([createFace('GPU'), createHand('GPU')]);
+      const [face, hand, pose] = await Promise.all([
+        createFace('GPU'),
+        createHand('GPU'),
+        createPose('GPU'),
+      ]);
       faceLandmarkerRef.current = face;
       handLandmarkerRef.current = hand;
+      poseLandmarkerRef.current = pose;
     } catch {
-      const [face, hand] = await Promise.all([createFace('CPU'), createHand('CPU')]);
+      const [face, hand, pose] = await Promise.all([
+        createFace('CPU'),
+        createHand('CPU'),
+        createPose('CPU'),
+      ]);
       faceLandmarkerRef.current = face;
       handLandmarkerRef.current = hand;
+      poseLandmarkerRef.current = pose;
     }
   }, []);
 
@@ -316,6 +371,8 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     stopStream();
     setStatus('idle');
     setHasFace(false);
+    setHasPose(false);
+    setHasHands(false);
     setGestureBadge(null);
     trackingRef.current = createDefaultTrackingFrame();
   }, [stopStream]);
@@ -326,6 +383,8 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     setDemoPose('idle');
     setStatus('demo');
     setHasFace(true);
+    setHasPose(true);
+    setHasHands(false);
   }, [setDemoPose, stopStream]);
 
   useEffect(() => {
@@ -334,19 +393,30 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     let rafId = 0;
     let lastTimestamp = performance.now();
     let lastVideoTime = -1;
-    let frameCounter = 0;
+    let lastMpTimestamp = 0;
+    let videoStepCounter = 0;
     let fpsCounter = 0;
     let lastFpsUpdate = performance.now();
     let lastBadgeStr: string | null = null;
+    let prevPoseFlag = false;
+    let prevHandsFlag = false;
 
     let cachedHands: {
       left: HandState;
       right: HandState;
       debugPoints: Point2D[][];
     } = {
-      left: createEmptyHandState(0.25),
-      right: createEmptyHandState(0.75),
+      left: createEmptyHandState(0.25, 'right'),
+      right: createEmptyHandState(0.75, 'left'),
       debugPoints: [],
+    };
+
+    let cachedPose: {
+      world: { x: number; y: number; z: number; visibility?: number }[] | undefined;
+      norm: { x: number; y: number; z: number; visibility?: number }[] | undefined;
+    } = {
+      world: undefined,
+      norm: undefined,
     };
 
     const syncBadge = (l: HandState, r: HandState) => {
@@ -355,12 +425,16 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         lastBadgeStr = nextBadge;
         setGestureBadge(nextBadge);
       }
+      const handsVisible = l.visible || r.visible;
+      if (handsVisible !== prevHandsFlag) {
+        prevHandsFlag = handsVisible;
+        setHasHands(handsVisible);
+      }
     };
 
     const loop = (now: number) => {
       const dt = Math.min(0.1, Math.max(0.001, (now - lastTimestamp) / 1000));
       lastTimestamp = now;
-      frameCounter++;
       fpsCounter++;
 
       if (now - lastFpsUpdate >= 500) {
@@ -376,72 +450,96 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         const pose = demoPoseRef.current;
         const autoBlink = Math.sin(t * 1.7) > 0.96 ? 1 : 0;
 
+        const leftDemoKin = buildDemoHandKinematics('right', pose, t);
+        const rightDemoKin = buildDemoHandKinematics('left', pose, t);
+
         const demoLeftHand: HandState =
           pose === 'both_hands_up'
             ? {
                 visible: true,
                 wrist: { x: 0.22, y: 0.30 + Math.sin(t * 7) * 0.03, z: 0 },
+                palmScale: 0.16,
                 openness: 0.95,
                 isRaised: true,
                 waveIntensity: 0.65,
                 gesture: 'open_palm',
+                basis: leftDemoKin.basis,
+                fingers: leftDemoKin.fingers,
               }
-            : createEmptyHandState(0.24);
+            : createEmptyHandState(0.24, 'right');
 
-        let demoRightHand: HandState = createEmptyHandState(0.76);
+        let demoRightHand: HandState = createEmptyHandState(0.76, 'left');
         if (pose === 'wave_hand') {
           demoRightHand = {
             visible: true,
-            wrist: { x: 0.76 + Math.sin(t * 11) * 0.1, y: 0.34, z: 0 },
+            wrist: { x: 0.76 + Math.sin(t * 10) * 0.1, y: 0.34, z: 0 },
+            palmScale: 0.16,
             openness: 0.95,
             isRaised: true,
             waveIntensity: 0.95,
             gesture: 'wave',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         } else if (pose === 'both_hands_up') {
           demoRightHand = {
             visible: true,
             wrist: { x: 0.78, y: 0.30 + Math.sin(t * 7 + 0.6) * 0.03, z: 0 },
+            palmScale: 0.16,
             openness: 0.95,
             isRaised: true,
             waveIntensity: 0.65,
             gesture: 'open_palm',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         } else if (pose === 'peace_sign') {
           demoRightHand = {
             visible: true,
             wrist: { x: 0.74, y: 0.38, z: 0 },
+            palmScale: 0.16,
             openness: 0.55,
             isRaised: true,
             waveIntensity: 0,
             gesture: 'peace',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         } else if (pose === 'thumbs_up') {
           demoRightHand = {
             visible: true,
             wrist: { x: 0.72, y: 0.44, z: 0 },
+            palmScale: 0.16,
             openness: 0.15,
             isRaised: true,
             waveIntensity: 0,
             gesture: 'thumbs_up',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         } else if (pose === 'ok_sign') {
           demoRightHand = {
             visible: true,
             wrist: { x: 0.74, y: 0.39, z: 0 },
+            palmScale: 0.16,
             openness: 0.65,
             isRaised: true,
             waveIntensity: 0,
             gesture: 'ok_sign',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         } else if (pose === 'fist_cheer') {
           demoRightHand = {
             visible: true,
-            wrist: { x: 0.72, y: 0.38 + Math.sin(t * 9) * 0.03, z: 0 },
+            wrist: { x: 0.72, y: 0.38 + Math.sin(t * 8) * 0.03, z: 0 },
+            palmScale: 0.16,
             openness: 0.08,
             isRaised: true,
             waveIntensity: 0,
             gesture: 'fist',
+            basis: rightDemoKin.basis,
+            fingers: rightDemoKin.fingers,
           };
         }
 
@@ -452,6 +550,21 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           pose === 'fist_cheer' ||
           pose === 'both_hands_up' ||
           pose === 'wave_hand';
+
+        const demoPitch =
+          pose === 'polite_nod'
+            ? -0.22 + Math.sin(t * 10) * 0.2
+            : pose === 'brow_up'
+            ? 0.14
+            : Math.sin(t * 1.4) * 0.04;
+        const demoRoll =
+          pose === 'tilt_left'
+            ? -0.38
+            : pose === 'tilt_right'
+            ? 0.38
+            : pose === 'peace_sign'
+            ? 0.12
+            : Math.sin(t * 1.1) * 0.05;
 
         const target: TrackingFrame = {
           hasFace: true,
@@ -479,14 +592,16 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
                 ? 0.55
                 : pose === 'brow_up'
                 ? 0.32
-                : 0.06 + Math.max(0, Math.sin(t * 2.5)) * 0.06,
+                : 0.04,
             mouthSmile:
               pose === 'big_laugh'
                 ? 0.95
                 : isCheerPose || pose === 'wink_left' || pose === 'wink_right'
                 ? 0.52
-                : 0.24,
+                : 0.22,
             mouthPucker: 0,
+            mouthOh: pose === 'brow_up' ? 0.35 : 0,
+            mouthIh: pose === 'big_laugh' ? 0.25 : 0,
             browUp:
               pose === 'brow_up'
                 ? 0.92
@@ -494,33 +609,32 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
                 ? 0.42
                 : 0.1,
             browDown: 0,
+            eyeGazeX: 0,
+            eyeGazeY: 0,
           },
           head: {
-            pitch:
-              pose === 'polite_nod'
-                ? -0.22 + Math.sin(t * 10) * 0.20
-                : pose === 'brow_up'
-                ? 0.14
-                : Math.sin(t * 1.4) * 0.04,
-            yaw: Math.sin(t * 0.9) * 0.1,
-            roll:
-              pose === 'tilt_left'
-                ? -0.38
-                : pose === 'tilt_right'
-                ? 0.38
-                : pose === 'peace_sign'
-                ? 0.12
-                : Math.sin(t * 1.1) * 0.05,
+            pitch: demoPitch,
+            yaw: Math.sin(t * 0.9) * 0.08,
+            roll: demoRoll,
           },
           headPosition: {
-            x: Math.sin(t * 1.1) * 0.025,
-            y: Math.sin(t * 2.2) * 0.012,
+            x: Math.sin(t * 1.1) * 0.02,
+            y: Math.sin(t * 2.2) * 0.01,
             z: 0,
           },
+          torso: {
+            hasPose: true,
+            pitch: pose === 'polite_nod' ? -0.18 : 0,
+            yaw: Math.sin(t * 0.9) * 0.05,
+            roll: demoRoll * 0.4,
+          },
+          leftArm: leftDemoKin.arm,
+          rightArm: rightDemoKin.arm,
           nodIntensity: pose === 'polite_nod' ? 0.95 : 0,
           leftHand: demoLeftHand,
           rightHand: demoRightHand,
           debugFacePoints: [],
+          debugPosePoints: [],
           debugHandsPoints: [],
           fps: trackingRef.current.fps,
         };
@@ -531,10 +645,11 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         return;
       }
 
-      // 真實攝影機即時 AI 動態捕捉推論
+      // === 真實攝影機即時 1:1 全上半身 + 雙臂 + 五指 3D AI 動態捕捉 ===
       const video = videoRef.current;
       const faceLandmarker = faceLandmarkerRef.current;
       const handLandmarker = handLandmarkerRef.current;
+      const poseLandmarker = poseLandmarkerRef.current;
 
       if (
         video &&
@@ -543,71 +658,166 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         video.currentTime !== lastVideoTime
       ) {
         lastVideoTime = video.currentTime;
+        videoStepCounter++;
         const isMirror = mirrorRef.current;
         const sens = sensitivityRef.current;
-        const mpTimestamp = performance.now();
 
+        const mpTimestamp = Math.max(lastMpTimestamp + 1, Math.round(performance.now()));
+        lastMpTimestamp = mpTimestamp;
+
+        // 1. 每幀臉部五官、眼球視線與頭部 3D 追蹤
         const faceResult = faceLandmarker.detectForVideo(video, mpTimestamp);
 
-        if (handLandmarker && frameCounter % 2 === 0) {
+        // 2. 奇數幀執行上半身 PoseLandmarker（追蹤雙肩、手肘、手腕與軀幹轉動）
+        if (poseLandmarker && (videoStepCounter % 2 === 1 || !cachedPose.norm)) {
+          const poseResult = poseLandmarker.detectForVideo(video, mpTimestamp);
+          if (poseResult.landmarks?.[0] && poseResult.worldLandmarks?.[0]) {
+            cachedPose = {
+              world: poseResult.worldLandmarks[0],
+              norm: poseResult.landmarks[0],
+            };
+          } else {
+            cachedPose = { world: undefined, norm: undefined };
+          }
+        }
+
+        // 3. 偶數幀執行雙手 HandLandmarker（21 點 3D 世界座標 -> 手腕旋轉基底 + 15 個手指關節真實角度）
+        if (handLandmarker && videoStepCounter % 2 === 0) {
           const handResult = handLandmarker.detectForVideo(video, mpTimestamp);
-          const nextLeft = createEmptyHandState(0.24);
-          const nextRight = createEmptyHandState(0.76);
+          const nextLeft = createEmptyHandState(0.24, 'right');
+          const nextRight = createEmptyHandState(0.76, 'left');
           const debugHands: Point2D[][] = [];
 
           const me = motionEnergyRef.current;
           me.leftWave = Math.max(0, me.leftWave - dt * 1.8);
           me.rightWave = Math.max(0, me.rightWave - dt * 1.8);
 
+          // 取得 Pose 畫面左右手腕位置以輔助跨胸手勢歸屬判定
+          let poseLeftWristScreen: Point2D | null = null;
+          let poseRightWristScreen: Point2D | null = null;
+          if (cachedPose.norm && cachedPose.norm.length >= 17) {
+            const lwIdx = isMirror ? 15 : 16;
+            const rwIdx = isMirror ? 16 : 15;
+            const lw = cachedPose.norm[lwIdx];
+            const rw = cachedPose.norm[rwIdx];
+            if (lw && (lw.visibility ?? 0) > 0.35) {
+              poseLeftWristScreen = { x: isMirror ? 1 - lw.x : lw.x, y: lw.y };
+            }
+            if (rw && (rw.visibility ?? 0) > 0.35) {
+              poseRightWristScreen = { x: isMirror ? 1 - rw.x : rw.x, y: rw.y };
+            }
+          }
+
           if (handResult.landmarks && handResult.landmarks.length > 0) {
-            handResult.landmarks.forEach((lm) => {
+            const count = handResult.landmarks.length;
+
+            // 先整理每隻偵測到的手與畫面座標
+            const rawDetected = handResult.landmarks.map((lm, idx) => {
+              const worldLm = handResult.worldLandmarks?.[idx];
               const mappedPts = lm.map((p) => ({
                 x: isMirror ? 1 - p.x : p.x,
                 y: p.y,
               }));
               debugHands.push(mappedPts);
-
               const wristScreenX = isMirror ? 1 - lm[0].x : lm[0].x;
               const wristY = lm[0].y;
               const wristZ = lm[0].z;
-              const isRaised = wristY < 0.86;
+              return { lm, worldLm, wristScreenX, wristY, wristZ };
+            });
 
-              if (wristScreenX < 0.5) {
+            // 決定每隻手歸屬畫面左側 (screenSide='left' -> VRM 'right') 或畫面右側 (screenSide='right' -> VRM 'left')
+            const assignHandToSide = (
+              item: (typeof rawDetected)[number],
+              screenSide: 'left' | 'right'
+            ) => {
+              const isRaised = item.wristY < 0.96;
+              if (screenSide === 'left') {
                 if (me.leftPrevX !== null) {
-                  const speed = Math.abs(wristScreenX - me.leftPrevX) / Math.max(0.016, dt * 2);
+                  const speed = Math.abs(item.wristScreenX - me.leftPrevX) / Math.max(0.016, dt * 2);
                   if (isRaised && speed > 0.22) {
                     me.leftWave = clamp(me.leftWave + speed * 0.42, 0, 1);
                   }
                 }
-                me.leftPrevX = wristScreenX;
-                const { gesture, openness } = classifyHandGesture(lm, me.leftWave);
+                me.leftPrevX = item.wristScreenX;
+                const { gesture, openness, palmScale } = classifyHandGesture(item.lm, me.leftWave);
+                const { basis, fingers } = solveHandOrientationAndFingers(
+                  item.worldLm,
+                  item.lm,
+                  'right',
+                  isMirror
+                );
                 Object.assign(nextLeft, {
                   visible: true,
-                  wrist: { x: wristScreenX, y: wristY, z: wristZ },
+                  wrist: { x: item.wristScreenX, y: item.wristY, z: item.wristZ },
+                  palmScale,
                   openness,
                   isRaised,
                   waveIntensity: me.leftWave,
                   gesture,
+                  basis,
+                  fingers,
                 });
               } else {
                 if (me.rightPrevX !== null) {
-                  const speed = Math.abs(wristScreenX - me.rightPrevX) / Math.max(0.016, dt * 2);
+                  const speed =
+                    Math.abs(item.wristScreenX - me.rightPrevX) / Math.max(0.016, dt * 2);
                   if (isRaised && speed > 0.22) {
                     me.rightWave = clamp(me.rightWave + speed * 0.42, 0, 1);
                   }
                 }
-                me.rightPrevX = wristScreenX;
-                const { gesture, openness } = classifyHandGesture(lm, me.rightWave);
+                me.rightPrevX = item.wristScreenX;
+                const { gesture, openness, palmScale } = classifyHandGesture(item.lm, me.rightWave);
+                const { basis, fingers } = solveHandOrientationAndFingers(
+                  item.worldLm,
+                  item.lm,
+                  'left',
+                  isMirror
+                );
                 Object.assign(nextRight, {
                   visible: true,
-                  wrist: { x: wristScreenX, y: wristY, z: wristZ },
+                  wrist: { x: item.wristScreenX, y: item.wristY, z: item.wristZ },
+                  palmScale,
                   openness,
                   isRaised,
                   waveIntensity: me.rightWave,
                   gesture,
+                  basis,
+                  fingers,
                 });
               }
-            });
+            };
+
+            if (count >= 2) {
+              const sorted = [...rawDetected].sort((a, b) => a.wristScreenX - b.wristScreenX);
+              assignHandToSide(sorted[0], 'left');
+              assignHandToSide(sorted[sorted.length - 1], 'right');
+            } else {
+              const single = rawDetected[0];
+              const pt = { x: single.wristScreenX, y: single.wristY };
+              let chosenSide: 'left' | 'right' | null = null;
+
+              // 優先比對 Pose 手腕距離，支援手部橫跨胸口不跳臂
+              if (poseLeftWristScreen && poseRightWristScreen) {
+                const dL = dist2D(pt, poseLeftWristScreen);
+                const dR = dist2D(pt, poseRightWristScreen);
+                if (Math.min(dL, dR) < 0.24 && Math.abs(dL - dR) > 0.04) {
+                  chosenSide = dL < dR ? 'left' : 'right';
+                }
+              }
+
+              if (!chosenSide) {
+                if (single.wristScreenX < 0.42) {
+                  chosenSide = 'left';
+                } else if (single.wristScreenX > 0.58) {
+                  chosenSide = 'right';
+                } else {
+                  chosenSide = me.prevSingleSide;
+                }
+              }
+
+              me.prevSingleSide = chosenSide;
+              assignHandToSide(single, chosenSide);
+            }
           } else {
             me.leftPrevX = null;
             me.rightPrevX = null;
@@ -619,6 +829,19 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
             debugPoints: debugHands,
           };
           syncBadge(nextLeft, nextRight);
+        }
+
+        // 4. 融合上半身 Pose 與雙手 IK
+        const poseKinematics = solvePoseTorsoAndArms(
+          cachedPose.world,
+          cachedPose.norm,
+          isMirror,
+          cachedHands.left,
+          cachedHands.right
+        );
+        if (poseKinematics.torso.hasPose !== prevPoseFlag) {
+          prevPoseFlag = poseKinematics.torso.hasPose;
+          setHasPose(poseKinematics.torso.hasPose);
         }
 
         const lm = faceResult.faceLandmarks?.[0];
@@ -663,14 +886,49 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           const screenBlinkLeft = isMirror ? rawRightImgBlink : rawLeftImgBlink;
           const screenBlinkRight = isMirror ? rawLeftImgBlink : rawRightImgBlink;
 
+          // 真實眼球視線追蹤（虹膜幾何 + eyeLook blendshapes）
+          let rawGazeX = 0;
+          const mapScreenX = (x: number) => (isMirror ? 1 - x : x);
+          if (lm.length >= 478) {
+            const c1 = (mapScreenX(lm[33].x) + mapScreenX(lm[133].x)) * 0.5;
+            const w1 = Math.max(0.012, Math.abs(mapScreenX(lm[133].x) - mapScreenX(lm[33].x)));
+            const g1 = (mapScreenX(lm[468].x) - c1) / (w1 * 0.28);
+
+            const c2 = (mapScreenX(lm[362].x) + mapScreenX(lm[263].x)) * 0.5;
+            const w2 = Math.max(0.012, Math.abs(mapScreenX(lm[263].x) - mapScreenX(lm[362].x)));
+            const g2 = (mapScreenX(lm[473].x) - c2) / (w2 * 0.28);
+            rawGazeX = clamp((g1 + g2) * 0.5, -1, 1);
+          } else {
+            const lookRightRaw =
+              ((shapes.eyeLookOutRight ?? 0) + (shapes.eyeLookInLeft ?? 0)) * 0.5;
+            const lookLeftRaw =
+              ((shapes.eyeLookOutLeft ?? 0) + (shapes.eyeLookInRight ?? 0)) * 0.5;
+            rawGazeX = clamp((lookRightRaw - lookLeftRaw) * (isMirror ? 1.8 : -1.8), -1, 1);
+          }
+          const eyeLookUp = ((shapes.eyeLookUpLeft ?? 0) + (shapes.eyeLookUpRight ?? 0)) * 0.5;
+          const eyeLookDown =
+            ((shapes.eyeLookDownLeft ?? 0) + (shapes.eyeLookDownRight ?? 0)) * 0.5;
+          const rawGazeY = clamp((eyeLookUp - eyeLookDown) * 1.8, -1, 1);
+
+          // 嘴型 5 母音細節提取 (aa / ih / ou / ee / oh)
           const rawSmile =
             ((shapes.mouthSmileLeft ?? 0) + (shapes.mouthSmileRight ?? 0)) * 0.5 +
             ((shapes.cheekSquintLeft ?? 0) + (shapes.cheekSquintRight ?? 0)) * 0.15;
           const rawMouthOpen = Math.max(
             shapes.jawOpen ?? 0,
-            dist2D(lm[13], lm[14]) / Math.max(0.01, dist2D(lm[10], lm[152])) * 2.4
+            (dist2D(lm[13], lm[14]) / Math.max(0.01, dist2D(lm[10], lm[152]))) * 2.4
           );
-          const rawPucker = Math.max(shapes.mouthPucker ?? 0, (shapes.mouthFunnel ?? 0) * 0.85);
+          const rawFunnel = shapes.mouthFunnel ?? 0;
+          const rawPucker = Math.max(shapes.mouthPucker ?? 0, rawFunnel * 0.65);
+          const rawStretch =
+            ((shapes.mouthStretchLeft ?? 0) + (shapes.mouthStretchRight ?? 0)) * 0.5;
+          const rawOh = clamp(rawFunnel * 0.85 + Math.min(rawMouthOpen, rawPucker) * 0.4, 0, 1);
+          const rawIh = clamp(
+            (rawStretch * 0.7 + rawSmile * 0.4) * clamp(rawMouthOpen * 2.2, 0.15, 1),
+            0,
+            1
+          );
+
           const rawBrowUp = Math.max(
             shapes.browInnerUp ?? 0,
             ((shapes.browOuterUpLeft ?? 0) + (shapes.browOuterUpRight ?? 0)) * 0.5
@@ -721,7 +979,10 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
                 : geomPitch * 0.5)
             : geomPitch;
 
-          // 追蹤點頭動作能量（上下點頭速度 + 低頭敬禮幅度）
+          // 距離鏡頭遠近估計 (靠近鏡頭時 eyeSpan 變大 -> z > 0)
+          const depthZ = clamp((eyeSpan - 0.13) * 1.4, -0.18, 0.22);
+
+          // 追蹤點頭動作能量（供挑戰任務判定）
           const me = motionEnergyRef.current;
           me.nodEnergy = Math.max(0, me.nodEnergy - dt * 1.4);
           if (me.prevPitch !== null) {
@@ -745,11 +1006,15 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
             expressions: {
               blinkLeft: applySensitivity(screenBlinkLeft, 0.08, 1.15 * sens),
               blinkRight: applySensitivity(screenBlinkRight, 0.08, 1.15 * sens),
-              mouthOpen: applySensitivity(rawMouthOpen, 0.06, 1.15 * sens),
-              mouthSmile: applySensitivity(rawSmile, 0.07, 1.2 * sens),
-              mouthPucker: applySensitivity(rawPucker, 0.1, 1.15 * sens),
+              mouthOpen: applySensitivity(rawMouthOpen, 0.05, 1.15 * sens),
+              mouthSmile: applySensitivity(rawSmile, 0.06, 1.2 * sens),
+              mouthPucker: applySensitivity(rawPucker, 0.09, 1.15 * sens),
+              mouthOh: applySensitivity(rawOh, 0.08, 1.1 * sens),
+              mouthIh: applySensitivity(rawIh, 0.08, 1.05 * sens),
               browUp: applySensitivity(rawBrowUp, 0.08, 1.25 * sens),
               browDown: applySensitivity(rawBrowDown, 0.08, 1.1 * sens),
+              eyeGazeX: rawGazeX,
+              eyeGazeY: rawGazeY,
             },
             head: {
               pitch: clamp(finalPitch * sens, -0.75, 0.75),
@@ -757,14 +1022,18 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
               roll: clamp(finalRoll * sens, -0.75, 0.75),
             },
             headPosition: {
-              x: clamp((eyeMidX - 0.5) * 0.5, -0.25, 0.25),
-              y: clamp((0.48 - (eyeScreenL.y + eyeScreenR.y) * 0.5) * 0.4, -0.2, 0.2),
-              z: 0,
+              x: clamp((eyeMidX - 0.5) * 0.55, -0.28, 0.28),
+              y: clamp((0.48 - (eyeScreenL.y + eyeScreenR.y) * 0.5) * 0.42, -0.22, 0.22),
+              z: depthZ,
             },
+            torso: poseKinematics.torso,
+            leftArm: poseKinematics.leftArm,
+            rightArm: poseKinematics.rightArm,
             nodIntensity: me.nodEnergy,
             leftHand: cachedHands.left,
             rightHand: cachedHands.right,
             debugFacePoints,
+            debugPosePoints: poseKinematics.debugPosePoints,
             debugHandsPoints: cachedHands.debugPoints,
             fps: trackingRef.current.fps,
           };
@@ -776,8 +1045,14 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           }
           const idleFallback = createDefaultTrackingFrame();
           idleFallback.fps = trackingRef.current.fps;
+          idleFallback.torso = poseKinematics.torso.hasPose
+            ? poseKinematics.torso
+            : createNeutralTorsoKinematics();
+          idleFallback.leftArm = poseKinematics.leftArm;
+          idleFallback.rightArm = poseKinematics.rightArm;
           idleFallback.leftHand = cachedHands.left;
           idleFallback.rightHand = cachedHands.right;
+          idleFallback.debugPosePoints = poseKinematics.debugPosePoints;
           idleFallback.debugHandsPoints = cachedHands.debugPoints;
           trackingRef.current = smoothTrackingFrame(trackingRef.current, idleFallback, dt);
         }
@@ -797,6 +1072,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
       stopStream();
       faceLandmarkerRef.current?.close();
       handLandmarkerRef.current?.close();
+      poseLandmarkerRef.current?.close();
     };
   }, [stopStream]);
 
@@ -807,6 +1083,8 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     errorMessage,
     fps,
     hasFace,
+    hasPose,
+    hasHands,
     gestureBadge,
     demoPose,
     setDemoPose,

@@ -1,4 +1,26 @@
-import { FaceExpressions, HandState, HeadRotation, Point3D, TrackingFrame } from '@/types/tracking';
+import {
+  ArmKinematics,
+  FaceExpressions,
+  FingerJointAngles,
+  HandBasis3D,
+  HandFingerRig,
+  HandState,
+  HeadRotation,
+  Point3D,
+  ThumbJointAngles,
+  TorsoKinematics,
+  TrackingFrame,
+} from '@/types/tracking';
+import {
+  createNeutralArmKinematics,
+  createNeutralFingerRig,
+  createNeutralHandBasis,
+  createNeutralTorsoKinematics,
+  vCross,
+  vLerpNorm,
+  vNorm,
+  vScale,
+} from '@/lib/kinematics';
 
 export function lerp(current: number, target: number, alpha: number): number {
   return current + (target - current) * Math.min(1, Math.max(0, alpha));
@@ -58,14 +80,18 @@ export function extractEulerFromMatrix(matrix: number[] | Float32Array, mirror: 
   };
 }
 
-export function createEmptyHandState(defaultX: number): HandState {
+export function createEmptyHandState(defaultX: number, vrmSide?: 'left' | 'right'): HandState {
+  const side: 'left' | 'right' = vrmSide ?? (defaultX >= 0.5 ? 'left' : 'right');
   return {
     visible: false,
     wrist: { x: defaultX, y: 0.85, z: 0 },
+    palmScale: 0.14,
     openness: 0.8,
     isRaised: false,
     waveIntensity: 0,
     gesture: 'none',
+    basis: createNeutralHandBasis(side),
+    fingers: createNeutralFingerRig(),
   };
 }
 
@@ -78,17 +104,87 @@ export function createDefaultTrackingFrame(): TrackingFrame {
       mouthOpen: 0,
       mouthSmile: 0,
       mouthPucker: 0,
+      mouthOh: 0,
+      mouthIh: 0,
       browUp: 0,
       browDown: 0,
+      eyeGazeX: 0,
+      eyeGazeY: 0,
     },
     head: { pitch: 0, yaw: 0, roll: 0 },
     headPosition: { x: 0, y: 0, z: 0 },
+    torso: createNeutralTorsoKinematics(),
+    leftArm: createNeutralArmKinematics('right'),
+    rightArm: createNeutralArmKinematics('left'),
     nodIntensity: 0,
-    leftHand: createEmptyHandState(0.25),
-    rightHand: createEmptyHandState(0.75),
+    leftHand: createEmptyHandState(0.25, 'right'),
+    rightHand: createEmptyHandState(0.75, 'left'),
     debugFacePoints: [],
+    debugPosePoints: [],
     debugHandsPoints: [],
     fps: 0,
+  };
+}
+
+function smoothFinger(p: FingerJointAngles, t: FingerJointAngles, lambda: number, dt: number): FingerJointAngles {
+  return {
+    proximal: damp(p.proximal, t.proximal, lambda, dt),
+    intermediate: damp(p.intermediate, t.intermediate, lambda, dt),
+    distal: damp(p.distal, t.distal, lambda, dt),
+    splay: damp(p.splay, t.splay, lambda, dt),
+  };
+}
+
+function smoothThumb(p: ThumbJointAngles, t: ThumbJointAngles, lambda: number, dt: number): ThumbJointAngles {
+  return {
+    opposition: damp(p.opposition, t.opposition, lambda, dt),
+    lift: damp(p.lift, t.lift, lambda, dt),
+    proximal: damp(p.proximal, t.proximal, lambda, dt),
+    distal: damp(p.distal, t.distal, lambda, dt),
+  };
+}
+
+function smoothFingerRig(p: HandFingerRig, t: HandFingerRig, lambda: number, dt: number): HandFingerRig {
+  return {
+    thumb: smoothThumb(p.thumb, t.thumb, lambda, dt),
+    index: smoothFinger(p.index, t.index, lambda, dt),
+    middle: smoothFinger(p.middle, t.middle, lambda, dt),
+    ring: smoothFinger(p.ring, t.ring, lambda, dt),
+    little: smoothFinger(p.little, t.little, lambda, dt),
+  };
+}
+
+function smoothHandBasis(
+  p: HandBasis3D,
+  t: HandBasis3D,
+  vrmSide: 'left' | 'right',
+  lambda: number,
+  dt: number
+): HandBasis3D {
+  const sgn = vrmSide === 'left' ? 1 : -1;
+  const alpha = 1 - Math.exp(-lambda * Math.max(0.001, Math.min(dt, 0.1)));
+  const fingerDir = vLerpNorm(p.fingerDir, t.fingerDir, alpha, t.fingerDir);
+  const dorsalBlend = vLerpNorm(p.dorsalDir, t.dorsalDir, alpha, t.dorsalDir);
+
+  const localEx = vScale(fingerDir, sgn);
+  const radialDir = vNorm(vCross(localEx, dorsalBlend), t.radialDir);
+  const dorsalDir = vNorm(vCross(radialDir, localEx), t.dorsalDir);
+
+  return {
+    hasOrientation: t.hasOrientation,
+    fingerDir,
+    dorsalDir,
+    radialDir,
+  };
+}
+
+function smoothArm(p: ArmKinematics, t: ArmKinematics, lambda: number, dt: number): ArmKinematics {
+  const alpha = 1 - Math.exp(-lambda * Math.max(0.001, Math.min(dt, 0.1)));
+  return {
+    tracked: t.tracked,
+    upperDir: vLerpNorm(p.upperDir, t.upperDir, alpha, t.upperDir),
+    lowerDir: vLerpNorm(p.lowerDir, t.lowerDir, alpha, t.lowerDir),
+    shoulderShrug: damp(p.shoulderShrug, t.shoulderShrug, 12, dt),
   };
 }
 
@@ -97,18 +193,24 @@ export function smoothTrackingFrame(
   target: TrackingFrame,
   dt: number
 ): TrackingFrame {
-  const fastLambda = 22;
-  const headLambda = 13;
-  const handLambda = 15;
+  const fastLambda = 24;
+  const headLambda = 15;
+  const handLambda = 18;
+  const fingerLambda = 22;
+  const armLambda = 16;
 
   const expressions: FaceExpressions = {
     blinkLeft: damp(prev.expressions.blinkLeft, target.expressions.blinkLeft, fastLambda, dt),
     blinkRight: damp(prev.expressions.blinkRight, target.expressions.blinkRight, fastLambda, dt),
     mouthOpen: damp(prev.expressions.mouthOpen, target.expressions.mouthOpen, fastLambda, dt),
-    mouthSmile: damp(prev.expressions.mouthSmile, target.expressions.mouthSmile, 16, dt),
-    mouthPucker: damp(prev.expressions.mouthPucker, target.expressions.mouthPucker, 16, dt),
-    browUp: damp(prev.expressions.browUp, target.expressions.browUp, 16, dt),
-    browDown: damp(prev.expressions.browDown, target.expressions.browDown, 16, dt),
+    mouthSmile: damp(prev.expressions.mouthSmile, target.expressions.mouthSmile, 18, dt),
+    mouthPucker: damp(prev.expressions.mouthPucker, target.expressions.mouthPucker, 18, dt),
+    mouthOh: damp(prev.expressions.mouthOh, target.expressions.mouthOh, 20, dt),
+    mouthIh: damp(prev.expressions.mouthIh, target.expressions.mouthIh, 20, dt),
+    browUp: damp(prev.expressions.browUp, target.expressions.browUp, 18, dt),
+    browDown: damp(prev.expressions.browDown, target.expressions.browDown, 18, dt),
+    eyeGazeX: damp(prev.expressions.eyeGazeX, target.expressions.eyeGazeX, 22, dt),
+    eyeGazeY: damp(prev.expressions.eyeGazeY, target.expressions.eyeGazeY, 22, dt),
   };
 
   const head: HeadRotation = {
@@ -118,22 +220,32 @@ export function smoothTrackingFrame(
   };
 
   const headPosition: Point3D = {
-    x: damp(prev.headPosition.x, target.headPosition.x, 10, dt),
-    y: damp(prev.headPosition.y, target.headPosition.y, 10, dt),
+    x: damp(prev.headPosition.x, target.headPosition.x, 12, dt),
+    y: damp(prev.headPosition.y, target.headPosition.y, 12, dt),
     z: damp(prev.headPosition.z, target.headPosition.z, 10, dt),
   };
 
-  const smoothHand = (p: HandState, t: HandState): HandState => ({
+  const torso: TorsoKinematics = {
+    hasPose: target.torso.hasPose,
+    pitch: damp(prev.torso.pitch, target.torso.pitch, 12, dt),
+    yaw: damp(prev.torso.yaw, target.torso.yaw, 12, dt),
+    roll: damp(prev.torso.roll, target.torso.roll, 12, dt),
+  };
+
+  const smoothHand = (p: HandState, t: HandState, vrmSide: 'left' | 'right'): HandState => ({
     visible: t.visible,
     wrist: {
       x: damp(p.wrist.x, t.wrist.x, handLambda, dt),
       y: damp(p.wrist.y, t.wrist.y, handLambda, dt),
       z: damp(p.wrist.z, t.wrist.z, handLambda, dt),
     },
+    palmScale: damp(p.palmScale, t.palmScale, 14, dt),
     openness: damp(p.openness, t.openness, handLambda, dt),
     isRaised: t.isRaised,
     waveIntensity: damp(p.waveIntensity, t.waveIntensity, 10, dt),
     gesture: t.gesture,
+    basis: smoothHandBasis(p.basis, t.basis, vrmSide, handLambda, dt),
+    fingers: smoothFingerRig(p.fingers, t.fingers, fingerLambda, dt),
   });
 
   return {
@@ -141,10 +253,14 @@ export function smoothTrackingFrame(
     expressions,
     head,
     headPosition,
+    torso,
+    leftArm: smoothArm(prev.leftArm, target.leftArm, armLambda, dt),
+    rightArm: smoothArm(prev.rightArm, target.rightArm, armLambda, dt),
     nodIntensity: damp(prev.nodIntensity, target.nodIntensity, 12, dt),
-    leftHand: smoothHand(prev.leftHand, target.leftHand),
-    rightHand: smoothHand(prev.rightHand, target.rightHand),
+    leftHand: smoothHand(prev.leftHand, target.leftHand, 'right'),
+    rightHand: smoothHand(prev.rightHand, target.rightHand, 'left'),
     debugFacePoints: target.debugFacePoints,
+    debugPosePoints: target.debugPosePoints,
     debugHandsPoints: target.debugHandsPoints,
     fps: target.fps,
   };

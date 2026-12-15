@@ -6,11 +6,12 @@
 
 ## ✨ 核心功能特色
 
-1. **即時 3D VTuber 臉部與多元手勢驅動**
-   - 使用 `@mediapipe/tasks-vision`（`FaceLandmarker` + `HandLandmarker`）即時偵測並驅動 VRM 五指獨立關節：
-     - **多元手勢識別**：**✌️ 勝利 V 字手勢**、**👍 熱情比讚**、**👌 OK 沒問題**、**✊ 握拳加油**、**🙌 雙手高舉歡呼**、**👋 揮手打招呼**（預覽窗同步顯示 AI 手勢識別徽章）。
-     - **臉部與禮儀動作**：左右單眼眨眼（Wink）、張嘴朗讀、陽光微笑／燦爛笑容、驚喜挑眉、左右歪頭擺拍與 **🙇 禮貌點頭問好**。
-   - 內建幀率無關指數阻尼平滑濾波（Exponential Damping），大幅消除鏡頭微抖動。
+1. **1:1 真實全身與五指即時 3D 動捕驅動（非預設罐頭動作）**
+   - 整合 `@mediapipe/tasks-vision` 三大視覺模型（`FaceLandmarker` + `PoseLandmarker` + `HandLandmarker`），將捕捉到的 3D 空間座標以四元數運動學（Quaternion Kinematics + 2-Bone Analytical IK）直接 1:1 映射至 VRM 骨骼：
+     - **上半身與雙臂 3D 連動**：即時追蹤雙肩聳肩、軀幹左右側傾／轉身／前傾鞠躬，以及上臂與前臂的真實 3D 空間指向（近景未拍到手肘時自動切換雙骨逆運動學 IK 連續跟隨手腕位置，不再播放固定罐頭揮手動畫）。
+     - **手腕 3D 翻掌與五指 15 關節獨立彎曲**：由手掌法線與橫軸建立 3D 正交旋轉基底（支援正反翻掌、手腕傾斜與 45% 解剖學前臂旋前／旋後扭轉分配），並連續解算大拇指對掌收合與食、中、無名、小指各三節關節的真實彎曲角與分指開合角（無論比 1、2、3、4、5、✌️ V 字、👍 比讚、👌 OK、☝️ 單指、🤘 搖滾、🤙 六六手勢或逐指活動皆即時同步）。
+     - **五官虹膜視線與五母音嘴型**：支援左右獨立眨眼、真實眼球虹膜視線跟隨、`aa / ih / ou / ee / oh` 五母音嘴型、挑眉與 3D 頭部旋轉／遠近位移。
+   - 內建幀率無關四元數球面插值（Slerp）與指數阻尼濾波，兼顧低延遲與零抖動。
 
 2. **三款 3D 校園舞台場景 + 校園互動挑戰模式**
    - **🏫 三大校園舞台一鍵切換**：內建 **「🏫 陽光教室廣播台」**（3D 粉筆黑板、木紋講台與窗邊日光）、**「🏀 校慶禮堂大舞台」**（紅絲絨布幕、楓木體育館地板與校慶榮譽背板）與 **「✨ 星光才藝晚會」**。
@@ -32,7 +33,7 @@
 
 - **前端框架**：Next.js (App Router) + TypeScript + Tailwind CSS
 - **3D 渲染與角色驅動**：Three.js + `@react-three/fiber` + `@react-three/drei` + `@pixiv/three-vrm`
-- **AI 視覺動捕**：`@mediapipe/tasks-vision` (FaceLandmarker Blendshapes & Transformation Matrix + HandLandmarker)
+- **AI 視覺動捕**：`@mediapipe/tasks-vision` (`FaceLandmarker` + `PoseLandmarker` + `HandLandmarker` 3D World Landmarks)
 - **音效系統**：Web Audio API 純程式碼即時合成器（零外部音檔依賴）
 
 ---

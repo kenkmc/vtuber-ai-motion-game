@@ -6,6 +6,12 @@ import * as THREE from 'three';
 import { TrackingFrame } from '@/types/tracking';
 import { damp } from '@/lib/motionFilter';
 
+const _downAxis = new THREE.Vector3(0, -1, 0);
+const _vDir = new THREE.Vector3();
+const _qUpper = new THREE.Quaternion();
+const _qLowerWorld = new THREE.Quaternion();
+const _qLowerLocal = new THREE.Quaternion();
+
 interface ProceduralAvatarProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
   combo: number;
@@ -42,12 +48,15 @@ export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvata
     const dt = Math.min(delta, 0.1);
     const t = state.clock.elapsedTime;
     const frame = trackingRef.current;
-    const { expressions, head, headPosition, leftHand, rightHand } = frame;
+    const { expressions, head, headPosition, torso, leftArm, rightArm } = frame;
 
-    // 1. 身體呼吸與微幅跟隨傾斜
+    // 1. 身體呼吸與即時軀幹傾斜／轉身
     if (rootRef.current) {
-      const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 7)) * 0.025 : 0;
-      const breathY = Math.sin(t * 2.2) * 0.012 + celebrateBounce;
+      const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 7)) * 0.02 : 0;
+      const breathY = Math.sin(t * 2.2) * 0.01 + celebrateBounce;
+      const tYaw = torso.hasPose ? torso.yaw : head.yaw * 0.25;
+      const tRoll = torso.hasPose ? torso.roll : head.roll * 0.22;
+      const tPitch = torso.hasPose ? torso.pitch : 0;
       rootRef.current.position.x = damp(rootRef.current.position.x, headPosition.x * 0.7, 10, dt);
       rootRef.current.position.y = damp(
         rootRef.current.position.y,
@@ -55,8 +64,9 @@ export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvata
         10,
         dt
       );
-      rootRef.current.rotation.z = damp(rootRef.current.rotation.z, -head.roll * 0.22, 10, dt);
-      rootRef.current.rotation.y = damp(rootRef.current.rotation.y, head.yaw * 0.25, 10, dt);
+      rootRef.current.rotation.x = damp(rootRef.current.rotation.x, -tPitch * 0.6, 10, dt);
+      rootRef.current.rotation.z = damp(rootRef.current.rotation.z, -tRoll * 0.7, 10, dt);
+      rootRef.current.rotation.y = damp(rootRef.current.rotation.y, tYaw * 0.7, 10, dt);
     }
 
     // 2. 頭部 3D 旋轉（Pitch 上下、Yaw 左右轉、Roll 左右歪頭）
@@ -94,10 +104,10 @@ export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvata
       rightEyeGroupRef.current.scale.y = damp(rightEyeGroupRef.current.scale.y, openR, 26, dt);
     }
 
-    // 瞳孔微幅視線跟隨
+    // 瞳孔真實虹膜視線跟隨
     if (leftPupilRef.current && rightPupilRef.current) {
-      const gx = head.yaw * 0.018;
-      const gy = head.pitch * 0.014;
+      const gx = expressions.eyeGazeX * 0.024 + head.yaw * 0.01;
+      const gy = expressions.eyeGazeY * 0.018 + head.pitch * 0.008;
       leftPupilRef.current.position.x = gx;
       leftPupilRef.current.position.y = gy;
       rightPupilRef.current.position.x = gx;
@@ -133,43 +143,28 @@ export default function ProceduralAvatar({ trackingRef, combo }: ProceduralAvata
       (rightBlushRef.current.material as THREE.MeshBasicMaterial).opacity = blushOpacity;
     }
 
-    // 8. 雙手驅動（支援攝影機揮手追蹤與自然待機呼吸擺動）
+    // 8. 雙臂 1:1 3D 向量四元數驅動（完全跟隨玩家即時肩肘腕位置，無預設動作）
+    const armAlpha = 1 - Math.exp(-16 * dt);
     if (leftArmRef.current && leftForearmRef.current) {
-      if (leftHand.visible && leftHand.isRaised) {
-        const wave = Math.sin(t * 14) * leftHand.waveIntensity * 0.45;
-        const liftZ = -2.35 + (leftHand.wrist.y - 0.3) * 0.8 + wave * 0.4;
-        leftArmRef.current.rotation.z = damp(leftArmRef.current.rotation.z, liftZ, 15, dt);
-        leftArmRef.current.rotation.x = damp(leftArmRef.current.rotation.x, -0.25, 15, dt);
-        leftForearmRef.current.rotation.z = damp(leftForearmRef.current.rotation.z, -0.35 + wave, 18, dt);
-      } else {
-        leftArmRef.current.rotation.z = damp(
-          leftArmRef.current.rotation.z,
-          -0.38 - Math.sin(t * 2.2) * 0.04,
-          10,
-          dt
-        );
-        leftArmRef.current.rotation.x = damp(leftArmRef.current.rotation.x, 0.08, 10, dt);
-        leftForearmRef.current.rotation.z = damp(leftForearmRef.current.rotation.z, 0.18, 10, dt);
-      }
+      _vDir.set(leftArm.upperDir.x, leftArm.upperDir.y, leftArm.upperDir.z).normalize();
+      _qUpper.setFromUnitVectors(_downAxis, _vDir);
+      _vDir.set(leftArm.lowerDir.x, leftArm.lowerDir.y, leftArm.lowerDir.z).normalize();
+      _qLowerWorld.setFromUnitVectors(_downAxis, _vDir);
+      _qLowerLocal.copy(_qUpper).invert().multiply(_qLowerWorld);
+
+      leftArmRef.current.quaternion.slerp(_qUpper, armAlpha);
+      leftForearmRef.current.quaternion.slerp(_qLowerLocal, armAlpha);
     }
 
     if (rightArmRef.current && rightForearmRef.current) {
-      if (rightHand.visible && rightHand.isRaised) {
-        const wave = Math.sin(t * 14) * rightHand.waveIntensity * 0.45;
-        const liftZ = 2.35 - (rightHand.wrist.y - 0.3) * 0.8 + wave * 0.4;
-        rightArmRef.current.rotation.z = damp(rightArmRef.current.rotation.z, liftZ, 15, dt);
-        rightArmRef.current.rotation.x = damp(rightArmRef.current.rotation.x, -0.25, 15, dt);
-        rightForearmRef.current.rotation.z = damp(rightForearmRef.current.rotation.z, 0.35 + wave, 18, dt);
-      } else {
-        rightArmRef.current.rotation.z = damp(
-          rightArmRef.current.rotation.z,
-          0.38 + Math.sin(t * 2.2) * 0.04,
-          10,
-          dt
-        );
-        rightArmRef.current.rotation.x = damp(rightArmRef.current.rotation.x, 0.08, 10, dt);
-        rightForearmRef.current.rotation.z = damp(rightForearmRef.current.rotation.z, -0.18, 10, dt);
-      }
+      _vDir.set(rightArm.upperDir.x, rightArm.upperDir.y, rightArm.upperDir.z).normalize();
+      _qUpper.setFromUnitVectors(_downAxis, _vDir);
+      _vDir.set(rightArm.lowerDir.x, rightArm.lowerDir.y, rightArm.lowerDir.z).normalize();
+      _qLowerWorld.setFromUnitVectors(_downAxis, _vDir);
+      _qLowerLocal.copy(_qUpper).invert().multiply(_qLowerWorld);
+
+      rightArmRef.current.quaternion.slerp(_qUpper, armAlpha);
+      rightForearmRef.current.quaternion.slerp(_qLowerLocal, armAlpha);
     }
   });
 

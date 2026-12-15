@@ -16,7 +16,10 @@ export type HandGesture =
   | 'peace'
   | 'thumbs_up'
   | 'ok_sign'
-  | 'fist';
+  | 'fist'
+  | 'point'
+  | 'rock'
+  | 'call_me';
 
 export type CampusSceneId = 'classroom' | 'auditorium' | 'starlight';
 
@@ -25,16 +28,24 @@ export interface FaceExpressions {
   blinkLeft: number;
   /** 畫面右側眼睛閉合度 (鏡像模式下對應玩家右眼) 0 ~ 1 */
   blinkRight: number;
-  /** 張嘴程度 0 ~ 1 */
+  /** 張嘴程度 (aa) 0 ~ 1 */
   mouthOpen: number;
   /** 微笑／大笑程度 0 ~ 1 */
   mouthSmile: number;
-  /** 嘟嘴程度 0 ~ 1 */
+  /** 嘟嘴程度 (ou) 0 ~ 1 */
   mouthPucker: number;
+  /** 圓唇張口程度 (oh) 0 ~ 1 */
+  mouthOh: number;
+  /** 扁唇開口程度 (ih) 0 ~ 1 */
+  mouthIh: number;
   /** 抬眉驚訝程度 0 ~ 1 */
   browUp: number;
   /** 皺眉程度 0 ~ 1 */
   browDown: number;
+  /** 眼球視線水平偏移 (-1 看畫面左 ~ +1 看畫面右) */
+  eyeGazeX: number;
+  /** 眼球視線垂直偏移 (-1 往下看 ~ +1 往上看) */
+  eyeGazeY: number;
 }
 
 export interface HeadRotation {
@@ -46,18 +57,94 @@ export interface HeadRotation {
   roll: number;
 }
 
+export interface FingerJointAngles {
+  /** 掌指關節 (MCP) 彎曲弧度 0 ~ 1.6 */
+  proximal: number;
+  /** 近端指間關節 (PIP) 彎曲弧度 0 ~ 1.7 */
+  intermediate: number;
+  /** 遠端指間關節 (DIP) 彎曲弧度 0 ~ 1.4 */
+  distal: number;
+  /** 手指左右分開角度（負值朝拇指側張開、正值朝小指側張開，弧度） */
+  splay: number;
+}
+
+export interface ThumbJointAngles {
+  /** 拇指往掌心對掌收合程度 (-0.25 外展伸直 ~ +0.95 橫跨掌心) */
+  opposition: number;
+  /** 拇指外展／上翹角度 (-0.35 ~ +0.40) */
+  lift: number;
+  /** 拇指近端關節彎曲弧度 0 ~ 1.3 */
+  proximal: number;
+  /** 拇指遠端關節彎曲弧度 0 ~ 1.3 */
+  distal: number;
+}
+
+export interface HandFingerRig {
+  thumb: ThumbJointAngles;
+  index: FingerJointAngles;
+  middle: FingerJointAngles;
+  ring: FingerJointAngles;
+  little: FingerJointAngles;
+}
+
+/**
+ * 手掌在 Viewer Space (+X 畫面右, +Y 向上, +Z 朝鏡頭) 的正交基底：
+ * - fingerDir: 手腕指向中指根部單位向量
+ * - dorsalDir: 手背法線單位向量（掌心朝鏡頭時指向 -Z，手背朝鏡頭時指向 +Z）
+ * - radialDir: 小指根部指向食指／拇指側單位向量
+ */
+export interface HandBasis3D {
+  hasOrientation: boolean;
+  fingerDir: Point3D;
+  dorsalDir: Point3D;
+  radialDir: Point3D;
+}
+
+/**
+ * 單側手臂在 Viewer Space (+X 畫面右, +Y 向上, +Z 朝鏡頭) 的即時 3D 骨骼方向
+ */
+export interface ArmKinematics {
+  /** 是否有即時追蹤驅動（來自 PoseLandmarker 或 HandLandmarker IK） */
+  tracked: boolean;
+  /** 肩膀至手肘單位向量 */
+  upperDir: Point3D;
+  /** 手肘至手腕單位向量 */
+  lowerDir: Point3D;
+  /** 聳肩幅度 -0.15 ~ +0.35（弧度） */
+  shoulderShrug: number;
+}
+
+/**
+ * 上半身軀幹即時 3D 姿態（來自 PoseLandmarker 雙肩與軀幹追蹤）
+ */
+export interface TorsoKinematics {
+  hasPose: boolean;
+  /** 前傾鞠躬／後仰（負值前傾、正值後仰，弧度） */
+  pitch: number;
+  /** 左右轉身（正值朝畫面右轉、負值朝畫面左轉，弧度） */
+  yaw: number;
+  /** 左右側傾（正值朝畫面右傾、負值朝畫面左傾，弧度） */
+  roll: number;
+}
+
 export interface HandState {
   visible: boolean;
   /** 畫面正規化座標 (0~1, 已依鏡像設定校正) */
   wrist: Point3D;
+  /** 手掌在畫面中的視角尺度（用於近景深度估計） */
+  palmScale: number;
   /** 手掌張開程度 0 ~ 1 */
   openness: number;
-  /** 是否高舉手部（手腕進入畫面互動區） */
+  /** 手部是否進入追蹤畫面 */
   isRaised: boolean;
-  /** 揮手強度 0 ~ 1（由水平擺動速度累積計算） */
+  /** 揮手強度 0 ~ 1（僅用於挑戰任務判定，不再觸發假自動揮手動畫） */
   waveIntensity: number;
-  /** AI 辨識出的手勢類別（V字、比讚、OK、握拳、揮手、張開手掌） */
+  /** AI 辨識出的手勢類別（用於挑戰任務計分與提示徽章） */
   gesture: HandGesture;
+  /** 手掌 3D 正交旋轉基底（真實驅動手腕 Pitch/Yaw/Roll 與翻掌） */
+  basis: HandBasis3D;
+  /** 五指共 15 個關節的連續真實彎曲與分指角度 */
+  fingers: HandFingerRig;
 }
 
 export interface TrackingFrame {
@@ -65,14 +152,22 @@ export interface TrackingFrame {
   expressions: FaceExpressions;
   head: HeadRotation;
   headPosition: Point3D;
+  /** 上半身軀幹 3D 轉動與傾斜 */
+  torso: TorsoKinematics;
+  /** 畫面左側手臂（對應角色右臂 'right'）3D 骨骼向量 */
+  leftArm: ArmKinematics;
+  /** 畫面右側手臂（對應角色左臂 'left'）3D 骨骼向量 */
+  rightArm: ArmKinematics;
   /** 點頭動作累積強度 0 ~ 1 */
   nodIntensity: number;
-  /** 畫面左側的手（鏡像模式下為玩家左手） */
+  /** 畫面左側的手（鏡像模式下為玩家左手，對應角色右手） */
   leftHand: HandState;
-  /** 畫面右側的手（鏡像模式下為玩家右手） */
+  /** 畫面右側的手（鏡像模式下為玩家右手，對應角色左手） */
   rightHand: HandState;
   /** 除錯骨架預覽用臉部關鍵點（已依鏡像校正 0~1） */
   debugFacePoints: Point2D[];
+  /** 除錯骨架預覽用上半身關鍵點（[左肩, 右肩, 左肘, 右肘, 左腕, 右腕]，已依鏡像校正 0~1） */
+  debugPosePoints: (Point2D | null)[];
   /** 除錯骨架預覽用手部關鍵點（每隻手 21 點，已依鏡像校正 0~1） */
   debugHandsPoints: Point2D[][];
   fps: number;

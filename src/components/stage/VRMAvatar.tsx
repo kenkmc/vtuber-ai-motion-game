@@ -5,8 +5,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRM, VRMHumanBoneName, VRMHumanoid, VRMUtils } from '@pixiv/three-vrm';
-import { HandGesture, HandState, TrackingFrame } from '@/types/tracking';
-import { damp } from '@/lib/motionFilter';
+import { ArmKinematics, FingerJointAngles, HandState, TrackingFrame } from '@/types/tracking';
+import { clamp, damp } from '@/lib/motionFilter';
 
 interface VRMAvatarProps {
   url: string;
@@ -16,87 +16,123 @@ interface VRMAvatarProps {
   onError?: (errMsg: string) => void;
 }
 
-interface FingerGroupSpec {
+interface FingerBoneTriple {
   key: 'index' | 'middle' | 'ring' | 'little';
-  bones: VRMHumanBoneName[];
-  restWeight: number;
+  bones: [VRMHumanBoneName, VRMHumanBoneName, VRMHumanBoneName];
 }
 
-const LEFT_FINGERS: FingerGroupSpec[] = [
-  { key: 'index', bones: ['leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal'], restWeight: 0.7 },
-  { key: 'middle', bones: ['leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal'], restWeight: 0.85 },
-  { key: 'ring', bones: ['leftRingProximal', 'leftRingIntermediate', 'leftRingDistal'], restWeight: 1.0 },
-  { key: 'little', bones: ['leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal'], restWeight: 1.15 },
+const LEFT_FINGERS: FingerBoneTriple[] = [
+  { key: 'index', bones: ['leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal'] },
+  { key: 'middle', bones: ['leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal'] },
+  { key: 'ring', bones: ['leftRingProximal', 'leftRingIntermediate', 'leftRingDistal'] },
+  { key: 'little', bones: ['leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal'] },
 ];
 
-const RIGHT_FINGERS: FingerGroupSpec[] = [
-  { key: 'index', bones: ['rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal'], restWeight: 0.7 },
-  { key: 'middle', bones: ['rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal'], restWeight: 0.85 },
-  { key: 'ring', bones: ['rightRingProximal', 'rightRingIntermediate', 'rightRingDistal'], restWeight: 1.0 },
-  { key: 'little', bones: ['rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal'], restWeight: 1.15 },
+const RIGHT_FINGERS: FingerBoneTriple[] = [
+  { key: 'index', bones: ['rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal'] },
+  { key: 'middle', bones: ['rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal'] },
+  { key: 'ring', bones: ['rightRingProximal', 'rightRingIntermediate', 'rightRingDistal'] },
+  { key: 'little', bones: ['rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal'] },
 ];
 
-const LEFT_THUMB: VRMHumanBoneName[] = ['leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal'];
-const RIGHT_THUMB: VRMHumanBoneName[] = ['rightThumbMetacarpal', 'rightThumbProximal', 'rightThumbDistal'];
+const LEFT_THUMB: [VRMHumanBoneName, VRMHumanBoneName, VRMHumanBoneName] = [
+  'leftThumbMetacarpal',
+  'leftThumbProximal',
+  'leftThumbDistal',
+];
+const RIGHT_THUMB: [VRMHumanBoneName, VRMHumanBoneName, VRMHumanBoneName] = [
+  'rightThumbMetacarpal',
+  'rightThumbProximal',
+  'rightThumbDistal',
+];
+
+// 重複使用的暫存數學物件，避免每幀 GC 配置開銷
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const _vRest = new THREE.Vector3();
+const _vUpper = new THREE.Vector3();
+const _vLower = new THREE.Vector3();
+const _vEx = new THREE.Vector3();
+const _vEy = new THREE.Vector3();
+const _vEz = new THREE.Vector3();
+const _vClampAxis = new THREE.Vector3();
+const _matBasis = new THREE.Matrix4();
+const _eulerTmp = new THREE.Euler();
+
+const _qParentRig = new THREE.Quaternion();
+const _qParentViewer = new THREE.Quaternion();
+const _qUpperWorld = new THREE.Quaternion();
+const _qUpperLocal = new THREE.Quaternion();
+const _qLowerBase = new THREE.Quaternion();
+const _qLowerWorld = new THREE.Quaternion();
+const _qLowerLocal = new THREE.Quaternion();
+const _qHandWorld = new THREE.Quaternion();
+const _qHandLocal = new THREE.Quaternion();
+const _qRel = new THREE.Quaternion();
+const _qTwist = new THREE.Quaternion();
+const _qTargetRig = new THREE.Quaternion();
+
+function slerpAlpha(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * Math.max(0.001, Math.min(dt, 0.1)));
+}
 
 /**
- * 依據 AI 手勢類別計算單指彎曲度與分指開合角（支援 ✌️ V字、👍 比讚、👌 OK、✊ 握拳、👋 揮手張掌）
+ * 將 Viewer Space (+X 畫面右, +Y 向上, +Z 朝鏡頭) 四元數轉換至 VRM Normalized Rig 空間
+ * （自動相容 VRM 1.0 (rigSign = +1) 與 VRM 0.0 (rigSign = -1)）
  */
-function getFingerTargetPose(
-  gesture: HandGesture,
-  fingerKey: FingerGroupSpec['key'],
-  openness: number,
-  visible: boolean,
-  restWeight: number
-): { curl: number; splay: number } {
-  if (!visible) {
-    return { curl: 0.22 * restWeight, splay: 0 };
+function viewerQuatToRig(q: THREE.Quaternion, rigSign: number, out: THREE.Quaternion): THREE.Quaternion {
+  return out.set(q.x * rigSign, q.y, q.z * rigSign, q.w).normalize();
+}
+
+function slerpBoneEulerViewer(
+  bone: THREE.Object3D | null,
+  rx: number,
+  ry: number,
+  rz: number,
+  rigSign: number,
+  lambda: number,
+  dt: number
+) {
+  if (!bone) return;
+  _eulerTmp.set(rx, ry, rz, 'XYZ');
+  _qRel.setFromEuler(_eulerTmp);
+  viewerQuatToRig(_qRel, rigSign, _qTargetRig);
+  bone.quaternion.slerp(_qTargetRig, slerpAlpha(lambda, dt));
+}
+
+/**
+ * 限制局部手腕彎折角不超過人體生理極限（避免單幀遮擋造成手腕反向折彎）
+ */
+function clampQuatAngle(q: THREE.Quaternion, maxAngleRad: number) {
+  if (q.w < 0) {
+    q.set(-q.x, -q.y, -q.z, -q.w);
   }
-  switch (gesture) {
-    case 'peace':
-      // ✌️ 食指與中指伸直並張開成 V 字，無名指與小指收攏進掌心
-      if (fingerKey === 'index') return { curl: 0.02, splay: -0.22 };
-      if (fingerKey === 'middle') return { curl: 0.02, splay: 0.18 };
-      return { curl: 1.28, splay: 0 };
-    case 'thumbs_up':
-      // 👍 四指緊握成拳（由大拇指單獨朝上豎起）
-      return { curl: 1.32, splay: 0 };
-    case 'ok_sign':
-      // 👌 食指彎曲與拇指捏圈，中指／無名指／小指優雅伸展微張
-      if (fingerKey === 'index') return { curl: 0.92, splay: -0.06 };
-      if (fingerKey === 'middle') return { curl: 0.06, splay: 0.06 };
-      if (fingerKey === 'ring') return { curl: 0.08, splay: 0.12 };
-      return { curl: 0.1, splay: 0.18 };
-    case 'fist':
-      // ✊ 握拳加油
-      return { curl: 1.32, splay: 0 };
-    case 'wave':
-    case 'open_palm':
-      return {
-        curl: 0.05,
-        splay:
-          fingerKey === 'index'
-            ? -0.1
-            : fingerKey === 'middle'
-            ? -0.03
-            : fingerKey === 'ring'
-            ? 0.04
-            : 0.11,
-      };
-    default:
-      return { curl: (1 - openness) * 0.65 * restWeight, splay: 0 };
+  const clampedW = Math.min(1, Math.max(-1, q.w));
+  const angle = 2 * Math.acos(clampedW);
+  if (angle > maxAngleRad && angle > 1e-4) {
+    const sinHalf = Math.sqrt(Math.max(1e-8, 1 - clampedW * clampedW));
+    _vClampAxis.set(q.x / sinHalf, q.y / sinHalf, q.z / sinHalf);
+    q.setFromAxisAngle(_vClampAxis, maxAngleRad);
   }
 }
 
-function driveArmAndFingers(
+/**
+ * 1:1 連續 3D 四元數驅動單側肩膀、上臂、前臂、手腕與五指共 15 個手指關節
+ * 完全依據攝影機即時捕捉到的空間向量與手指彎曲度驅動，無任何寫死預設姿勢或假揮手動畫
+ */
+function driveArmAndFingers1To1(
   humanoid: VRMHumanoid,
   vrmSide: 'left' | 'right',
+  arm: ArmKinematics,
   hand: HandState,
-  t: number,
+  rigSign: number,
   dt: number
 ) {
-  // VRM 標準面向 +Z 時：leftUpperArm 沿 +X 延伸（對應畫面右側手），rightUpperArm 沿 -X 延伸（對應畫面左側手）
+  // VRM 標準面向 +Z 時：leftUpperArm 沿 +X 延伸（畫面右側），rightUpperArm 沿 -X 延伸（畫面左側）
   const sgn = vrmSide === 'left' ? 1 : -1;
+
+  const shoulder = humanoid.getNormalizedBoneNode(
+    vrmSide === 'left' ? 'leftShoulder' : 'rightShoulder'
+  );
   const upper = humanoid.getNormalizedBoneNode(
     vrmSide === 'left' ? 'leftUpperArm' : 'rightUpperArm'
   );
@@ -107,119 +143,137 @@ function driveArmAndFingers(
     vrmSide === 'left' ? 'leftHand' : 'rightHand'
   );
 
+  // 1. 鎖骨／肩膀微幅自然聳肩連動
+  if (shoulder) {
+    slerpBoneEulerViewer(shoulder, 0, 0, sgn * arm.shoulderShrug, rigSign, 14, dt);
+  }
+
+  // 更新 Normalized 骨骼階層世界矩陣，以精準抵銷父層軀幹／鎖骨旋轉
+  humanoid.normalizedHumanBonesRoot.updateMatrixWorld(true);
+
   if (upper && lower) {
-    if (hand.visible && hand.isRaised) {
-      const g = hand.gesture;
-      if (g === 'peace' || g === 'ok_sign') {
-        // ✌️ / 👌：手肘自然彎曲抬至臉頰肩膀旁，手心朝向正面鏡頭展示清晰手勢！
-        const gentleBob = Math.sin(t * 4.5) * 0.03;
-        upper.rotation.z = damp(upper.rotation.z, sgn * (-0.32 + gentleBob), 15, dt);
-        upper.rotation.y = damp(upper.rotation.y, sgn * -0.34, 15, dt);
-        lower.rotation.z = damp(lower.rotation.z, sgn * 1.42, 16, dt);
-        lower.rotation.y = damp(lower.rotation.y, sgn * -0.22, 15, dt);
-        if (wristBone) {
-          wristBone.rotation.x = damp(wristBone.rotation.x, -1.45, 18, dt);
-          wristBone.rotation.z = damp(wristBone.rotation.z, sgn * -0.12, 16, dt);
-          wristBone.rotation.y = damp(wristBone.rotation.y, 0, 16, dt);
-        }
-      } else if (g === 'thumbs_up') {
-        // 👍：前臂抬至胸前，手腕轉正讓大拇指朝正上方 (+Y) 豎起！
-        const pump = Math.sin(t * 5) * 0.025;
-        upper.rotation.z = damp(upper.rotation.z, sgn * -0.58, 15, dt);
-        upper.rotation.y = damp(upper.rotation.y, sgn * -0.48, 15, dt);
-        lower.rotation.z = damp(lower.rotation.z, sgn * (0.68 + pump), 16, dt);
-        lower.rotation.y = damp(lower.rotation.y, sgn * -0.62, 15, dt);
-        if (wristBone) {
-          wristBone.rotation.x = damp(wristBone.rotation.x, -1.52, 18, dt);
-          wristBone.rotation.z = damp(wristBone.rotation.z, sgn * -0.08, 16, dt);
-          wristBone.rotation.y = damp(wristBone.rotation.y, 0, 16, dt);
-        }
-      } else if (g === 'fist') {
-        // ✊：活力握拳打氣姿勢（手肘彎曲輕快上下打氣）
-        const cheerPump = Math.sin(t * 9) * 0.08;
-        upper.rotation.z = damp(upper.rotation.z, sgn * (-0.22 + cheerPump), 15, dt);
-        upper.rotation.y = damp(upper.rotation.y, sgn * -0.32, 15, dt);
-        lower.rotation.z = damp(lower.rotation.z, sgn * (1.35 + cheerPump * 0.5), 16, dt);
-        lower.rotation.y = damp(lower.rotation.y, sgn * -0.2, 15, dt);
-        if (wristBone) {
-          wristBone.rotation.x = damp(wristBone.rotation.x, -1.35, 16, dt);
-          wristBone.rotation.z = damp(wristBone.rotation.z, 0, 16, dt);
-        }
-      } else {
-        // 👋 揮手 / 🙌 高舉歡呼
-        const wave = Math.sin(t * 13) * (0.14 + hand.waveIntensity * 0.45);
-        upper.rotation.z = damp(
-          upper.rotation.z,
-          sgn * (0.32 - (hand.wrist.y - 0.35) * 0.5),
-          14,
-          dt
-        );
-        upper.rotation.y = damp(upper.rotation.y, sgn * -0.28, 14, dt);
-        lower.rotation.z = damp(lower.rotation.z, sgn * 1.05 + wave, 18, dt);
-        lower.rotation.y = damp(lower.rotation.y, sgn * -0.15, 14, dt);
-        if (wristBone) {
-          wristBone.rotation.x = damp(wristBone.rotation.x, -1.28, 16, dt);
-          wristBone.rotation.z = damp(wristBone.rotation.z, wave * 0.45, 18, dt);
-        }
-      }
+    if (upper.parent) {
+      upper.parent.getWorldQuaternion(_qParentRig);
+      _qParentViewer.set(
+        _qParentRig.x * rigSign,
+        _qParentRig.y,
+        _qParentRig.z * rigSign,
+        _qParentRig.w
+      ).normalize();
     } else {
-      // 自然放鬆垂放於身體兩側
-      const idleSway = Math.sin(t * 1.8) * 0.025;
-      upper.rotation.z = damp(upper.rotation.z, sgn * (-0.96 - idleSway), 10, dt);
-      upper.rotation.y = damp(upper.rotation.y, sgn * -0.12, 10, dt);
-      lower.rotation.z = damp(lower.rotation.z, sgn * -0.14, 10, dt);
-      lower.rotation.y = damp(lower.rotation.y, sgn * -0.3, 10, dt);
-      if (wristBone) {
-        wristBone.rotation.x = damp(wristBone.rotation.x, 0, 10, dt);
-        wristBone.rotation.z = damp(wristBone.rotation.z, sgn * -0.12, 10, dt);
-        wristBone.rotation.y = damp(wristBone.rotation.y, 0, 10, dt);
+      _qParentViewer.identity();
+    }
+
+    _vRest.set(sgn, 0, 0);
+    _vUpper.set(arm.upperDir.x, arm.upperDir.y, arm.upperDir.z).normalize();
+    _vLower.set(arm.lowerDir.x, arm.lowerDir.y, arm.lowerDir.z).normalize();
+
+    // 2. 上臂 (UpperArm) 3D 指向四元數
+    _qUpperWorld.setFromUnitVectors(_vRest, _vUpper);
+    _qUpperLocal.copy(_qParentViewer).invert().multiply(_qUpperWorld);
+
+    // 3. 前臂 (LowerArm) 基礎指向四元數 + 45% 解剖學前臂旋前／旋後扭轉分配
+    _qLowerBase.setFromUnitVectors(_vRest, _vLower);
+
+    if (hand.visible && hand.basis.hasOrientation) {
+      _vEx.set(
+        hand.basis.fingerDir.x * sgn,
+        hand.basis.fingerDir.y * sgn,
+        hand.basis.fingerDir.z * sgn
+      ).normalize();
+      _vEy.set(
+        hand.basis.dorsalDir.x,
+        hand.basis.dorsalDir.y,
+        hand.basis.dorsalDir.z
+      ).normalize();
+      _vEz.set(
+        hand.basis.radialDir.x,
+        hand.basis.radialDir.y,
+        hand.basis.radialDir.z
+      ).normalize();
+
+      _matBasis.makeBasis(_vEx, _vEy, _vEz);
+      _qHandWorld.setFromRotationMatrix(_matBasis);
+
+      // 分解手掌相對前臂繞骨軸 (+X) 的軸向翻掌角，將 45% 分配給前臂避免手腕皮膚扭曲
+      _qRel.copy(_qLowerBase).invert().multiply(_qHandWorld);
+      if (_qRel.w < 0) {
+        _qRel.set(-_qRel.x, -_qRel.y, -_qRel.z, -_qRel.w);
       }
+      const twistAngle = clamp(2 * Math.atan2(_qRel.x, _qRel.w), -1.65, 1.65);
+      _qTwist.setFromAxisAngle(AXIS_X, twistAngle * 0.45);
+      _qLowerWorld.copy(_qLowerBase).multiply(_qTwist);
+
+      _qHandLocal.copy(_qLowerWorld).invert().multiply(_qHandWorld);
+      clampQuatAngle(_qHandLocal, 1.42);
+    } else {
+      _qLowerWorld.copy(_qLowerBase);
+      _qHandLocal.identity();
+    }
+
+    _qLowerLocal.copy(_qUpperWorld).invert().multiply(_qLowerWorld);
+
+    const armSpeed = arm.tracked ? 18 : 11;
+    viewerQuatToRig(_qUpperLocal, rigSign, _qTargetRig);
+    upper.quaternion.slerp(_qTargetRig, slerpAlpha(armSpeed, dt));
+
+    viewerQuatToRig(_qLowerLocal, rigSign, _qTargetRig);
+    lower.quaternion.slerp(_qTargetRig, slerpAlpha(armSpeed + 2, dt));
+
+    if (wristBone) {
+      viewerQuatToRig(_qHandLocal, rigSign, _qTargetRig);
+      wristBone.quaternion.slerp(_qTargetRig, slerpAlpha(20, dt));
     }
   }
 
-  // 四指關節驅動
-  const fingerGroups = vrmSide === 'left' ? LEFT_FINGERS : RIGHT_FINGERS;
-  for (const fg of fingerGroups) {
-    const { curl, splay } = getFingerTargetPose(
-      hand.gesture,
-      fg.key,
-      hand.openness,
-      hand.visible && hand.isRaised,
-      fg.restWeight
-    );
-    fg.bones.forEach((bname, jIdx) => {
-      const fb = humanoid.getNormalizedBoneNode(bname);
+  // 4. 四指（食指、中指、無名指、小指）三節關節獨立連續屈曲與分指驅動
+  const fingerTriples = vrmSide === 'left' ? LEFT_FINGERS : RIGHT_FINGERS;
+  for (const fg of fingerTriples) {
+    const angles: FingerJointAngles = hand.fingers[fg.key];
+    const curls = [angles.proximal, angles.intermediate, angles.distal];
+
+    for (let jIdx = 0; jIdx < 3; jIdx++) {
+      const fb = humanoid.getNormalizedBoneNode(fg.bones[jIdx]);
       if (fb) {
-        fb.rotation.z = damp(fb.rotation.z, -sgn * curl, 18, dt);
-        if (jIdx === 0) {
-          fb.rotation.y = damp(fb.rotation.y, sgn * splay, 18, dt);
-        }
+        const rotZ = -sgn * curls[jIdx];
+        const rotY = jIdx === 0 ? sgn * angles.splay : 0;
+        slerpBoneEulerViewer(fb, 0, rotY, rotZ, rigSign, 24, dt);
       }
-    });
+    }
   }
 
-  // 大拇指關節驅動（比讚時完全伸直上翹；比 V / 握拳 / OK 時向掌心收合）
+  // 5. 大拇指三節關節（對掌收合 Opposition + 外展上翹 Lift + 指間彎曲）
   const thumbBones = vrmSide === 'left' ? LEFT_THUMB : RIGHT_THUMB;
-  const g = hand.visible && hand.isRaised ? hand.gesture : 'none';
-  let thumbFoldY = 0.15;
-  let thumbLiftZ = 0.0;
-  if (g === 'thumbs_up') {
-    thumbFoldY = -0.15;
-    thumbLiftZ = 0.32;
-  } else if (g === 'peace' || g === 'fist') {
-    thumbFoldY = 0.72;
-    thumbLiftZ = -0.22;
-  } else if (g === 'ok_sign') {
-    thumbFoldY = 0.58;
-    thumbLiftZ = -0.12;
+  const { opposition, lift, proximal, distal } = hand.fingers.thumb;
+
+  const tb0 = humanoid.getNormalizedBoneNode(thumbBones[0]);
+  if (tb0) {
+    slerpBoneEulerViewer(tb0, 0, sgn * opposition * 0.82, sgn * lift, rigSign, 24, dt);
   }
-  thumbBones.forEach((tbName, idx) => {
-    const tb = humanoid.getNormalizedBoneNode(tbName);
-    if (tb) {
-      tb.rotation.y = damp(tb.rotation.y, sgn * thumbFoldY * (idx === 0 ? 0.8 : 1.0), 18, dt);
-      tb.rotation.z = damp(tb.rotation.z, sgn * thumbLiftZ * (idx === 0 ? 1.0 : 0.35), 18, dt);
-    }
-  });
+  const tb1 = humanoid.getNormalizedBoneNode(thumbBones[1]);
+  if (tb1) {
+    slerpBoneEulerViewer(
+      tb1,
+      0,
+      sgn * (opposition * 0.7 + proximal * 0.55),
+      sgn * (lift * 0.35 - proximal * 0.22),
+      rigSign,
+      24,
+      dt
+    );
+  }
+  const tb2 = humanoid.getNormalizedBoneNode(thumbBones[2]);
+  if (tb2) {
+    slerpBoneEulerViewer(
+      tb2,
+      0,
+      sgn * (opposition * 0.32 + distal * 0.8),
+      sgn * (-distal * 0.18),
+      rigSign,
+      24,
+      dt
+    );
+  }
 }
 
 export default function VRMAvatar({
@@ -232,6 +286,7 @@ export default function VRMAvatar({
   const [vrm, setVrm] = useState<VRM | null>(null);
   const vrmRef = useRef<VRM | null>(null);
   const baseYRef = useRef<number>(-1.0);
+  const rigSignRef = useRef<number>(1);
 
   useEffect(() => {
     let cancelled = false;
@@ -246,6 +301,15 @@ export default function VRMAvatar({
         if (!loadedVrm) {
           onError?.('此檔案不包含有效的 VRM 模型資料，已自動切回預設角色。');
           return;
+        }
+
+        // 偵測 VRM 1.0 (+1) 與 VRM 0.0 (-1) 骨骼空間朝向，確保任何自訂 VRM 皆精準同步
+        const leftLowerNode = loadedVrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
+        const metaVer = (loadedVrm.meta as { metaVersion?: string } | undefined)?.metaVersion;
+        if (metaVer === '0' || (leftLowerNode && leftLowerNode.position.x < 0)) {
+          rigSignRef.current = -1;
+        } else {
+          rigSignRef.current = 1;
         }
 
         VRMUtils.removeUnnecessaryVertices(gltf.scene);
@@ -306,85 +370,146 @@ export default function VRMAvatar({
 
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    const rigSign = rigSignRef.current;
     const frame = trackingRef.current;
-    const { expressions, head, headPosition, leftHand, rightHand } = frame;
+    const { expressions, head, headPosition, torso, leftArm, rightArm, leftHand, rightHand } =
+      frame;
 
-    const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 6.5)) * 0.016 : 0;
-    const breathY = Math.sin(t * 2.1) * 0.007 + celebrateBounce;
+    // 1. 身體 3D 位移（跟隨玩家鏡頭內左右／上下／前後遠近移動）
+    const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 6.5)) * 0.012 : 0;
+    const breathY = Math.sin(t * 2.1) * 0.005 + celebrateBounce;
     currentVrm.scene.position.y = damp(
       currentVrm.scene.position.y,
-      baseYRef.current + breathY + headPosition.y * 0.22,
-      10,
+      baseYRef.current + breathY + headPosition.y * 0.25,
+      12,
       dt
     );
     currentVrm.scene.position.x = damp(
       currentVrm.scene.position.x,
-      headPosition.x * 0.35,
+      headPosition.x * 0.42,
+      12,
+      dt
+    );
+    currentVrm.scene.position.z = damp(
+      currentVrm.scene.position.z,
+      headPosition.z * 0.35,
       10,
       dt
     );
 
+    // 2. 五官 BlendShape 與 5 母音嘴型 (aa / ih / ou / ee / oh) 即時映射
     const em = currentVrm.expressionManager;
     if (em) {
       em.setValue('blinkRight', expressions.blinkLeft);
       em.setValue('blinkLeft', expressions.blinkRight);
-      em.setValue('aa', expressions.mouthOpen * 0.95);
-      em.setValue('ou', expressions.mouthPucker * 0.92);
+
+      // 正規化母音總權重，避免大嘴說話時多組母音疊加破圖
+      let vAa = expressions.mouthOpen * 0.95;
+      let vOu = expressions.mouthPucker * 0.88;
+      let vOh = expressions.mouthOh * 0.72;
+      let vIh = expressions.mouthIh * 0.65;
+      let vEe = Math.min(0.62, expressions.mouthSmile * 0.68);
+      const vowelSum = vAa + vOu + vOh + vIh + vEe;
+      if (vowelSum > 1.15) {
+        const scale = 1.15 / vowelSum;
+        vAa *= scale;
+        vOu *= scale;
+        vOh *= scale;
+        vIh *= scale;
+        vEe *= scale;
+      }
+
+      em.setValue('aa', vAa);
+      em.setValue('ou', vOu);
+      em.setValue('oh', vOh);
+      em.setValue('ih', vIh);
+      em.setValue('ee', vEe);
+
       const maxBlink = Math.max(expressions.blinkLeft, expressions.blinkRight);
-      const laughEyeWeight = Math.max(0, (expressions.mouthSmile - 0.62) / 0.38);
-      em.setValue('happy', laughEyeWeight * (1 - maxBlink * 0.85) * 0.92);
-      em.setValue('ee', Math.min(0.65, expressions.mouthSmile * 0.72));
+      const laughEyeWeight = Math.max(0, (expressions.mouthSmile - 0.65) / 0.35);
+      em.setValue('happy', laughEyeWeight * (1 - maxBlink * 0.88) * 0.85);
       em.setValue('surprised', expressions.browUp * 0.78);
-      em.setValue('relaxed', Math.max(0, 0.18 - expressions.mouthOpen * 0.3 - maxBlink * 0.2));
+      em.setValue('angry', expressions.browDown * 0.45);
+      em.setValue('relaxed', Math.max(0, 0.14 - expressions.mouthOpen * 0.3 - maxBlink * 0.2));
     }
 
+    // 3. 全上半身骨骼四元數驅動
     const humanoid = currentVrm.humanoid;
     if (humanoid) {
       const spine = humanoid.getNormalizedBoneNode('spine');
       const chest = humanoid.getNormalizedBoneNode('chest');
+      const upperChest = humanoid.getNormalizedBoneNode('upperChest');
       const neck = humanoid.getNormalizedBoneNode('neck');
       const headBone = humanoid.getNormalizedBoneNode('head');
       const leftEyeBone = humanoid.getNormalizedBoneNode('leftEye');
       const rightEyeBone = humanoid.getNormalizedBoneNode('rightEye');
 
-      if (spine) {
-        spine.rotation.z = damp(spine.rotation.z, -head.roll * 0.16, 10, dt);
-        spine.rotation.y = damp(spine.rotation.y, head.yaw * 0.18, 10, dt);
-        // 低頭敬禮時脊椎微幅前傾，呈現自然校園問候禮儀
-        spine.rotation.x = damp(
-          spine.rotation.x,
-          head.pitch < -0.1 ? -head.pitch * 0.22 : 0,
-          10,
+      // 軀幹旋轉：若有 PoseLandmarker 雙肩追蹤則直接跟隨真實肩膀轉動／側傾／前傾，否則微幅自然跟隨頭部
+      const torsoPitch = torso.hasPose
+        ? torso.pitch + (head.pitch < -0.12 ? head.pitch * 0.2 : 0)
+        : head.pitch < -0.1
+        ? head.pitch * 0.25
+        : 0;
+      const torsoYaw = torso.hasPose ? torso.yaw : head.yaw * 0.22;
+      const torsoRoll = torso.hasPose ? torso.roll : head.roll * 0.2;
+
+      slerpBoneEulerViewer(
+        spine,
+        -torsoPitch * 0.55,
+        torsoYaw * 0.55,
+        -torsoRoll * 0.55,
+        rigSign,
+        12,
+        dt
+      );
+      slerpBoneEulerViewer(
+        chest,
+        -torsoPitch * 0.35 + Math.sin(t * 2.1) * 0.012,
+        torsoYaw * 0.35,
+        -torsoRoll * 0.35,
+        rigSign,
+        12,
+        dt
+      );
+      if (upperChest) {
+        slerpBoneEulerViewer(
+          upperChest,
+          -torsoPitch * 0.12,
+          torsoYaw * 0.12,
+          -torsoRoll * 0.12,
+          rigSign,
+          12,
           dt
         );
       }
-      if (chest) {
-        chest.rotation.x = Math.sin(t * 2.1) * 0.015;
-        chest.rotation.z = damp(chest.rotation.z, -head.roll * 0.1, 10, dt);
-      }
-      if (neck) {
-        neck.rotation.x = damp(neck.rotation.x, -head.pitch * 0.35, 15, dt);
-        neck.rotation.y = damp(neck.rotation.y, head.yaw * 0.35, 15, dt);
-        neck.rotation.z = damp(neck.rotation.z, -head.roll * 0.35, 15, dt);
-      }
-      if (headBone) {
-        headBone.rotation.x = damp(headBone.rotation.x, -head.pitch * 0.58, 18, dt);
-        headBone.rotation.y = damp(headBone.rotation.y, head.yaw * 0.58, 18, dt);
-        headBone.rotation.z = damp(headBone.rotation.z, -head.roll * 0.58, 18, dt);
-      }
 
+      // 扣除軀幹已吸收的旋轉量，確保頸部與頭部呈現真實世界角度不雙倍疊加
+      const relPitch = clamp(head.pitch - torsoPitch * 0.55, -0.75, 0.75);
+      const relYaw = clamp(head.yaw - torsoYaw * 0.55, -0.95, 0.95);
+      const relRoll = clamp(head.roll - torsoRoll * 0.55, -0.75, 0.75);
+
+      slerpBoneEulerViewer(neck, -relPitch * 0.36, relYaw * 0.36, -relRoll * 0.36, rigSign, 18, dt);
+      slerpBoneEulerViewer(
+        headBone,
+        -relPitch * 0.64,
+        relYaw * 0.64,
+        -relRoll * 0.64,
+        rigSign,
+        22,
+        dt
+      );
+
+      // 真實眼球虹膜視線驅動
       if (leftEyeBone && rightEyeBone) {
-        const eyeYaw = head.yaw * 0.14;
-        const eyePitch = -head.pitch * 0.1;
-        leftEyeBone.rotation.y = damp(leftEyeBone.rotation.y, eyeYaw, 20, dt);
-        leftEyeBone.rotation.x = damp(leftEyeBone.rotation.x, eyePitch, 20, dt);
-        rightEyeBone.rotation.y = damp(rightEyeBone.rotation.y, eyeYaw, 20, dt);
-        rightEyeBone.rotation.x = damp(rightEyeBone.rotation.x, eyePitch, 20, dt);
+        const eyeYaw = clamp(expressions.eyeGazeX * 0.22 + relYaw * 0.06, -0.26, 0.26);
+        const eyePitch = clamp(-expressions.eyeGazeY * 0.16 - relPitch * 0.05, -0.18, 0.18);
+        slerpBoneEulerViewer(leftEyeBone, eyePitch, eyeYaw, 0, rigSign, 24, dt);
+        slerpBoneEulerViewer(rightEyeBone, eyePitch, eyeYaw, 0, rigSign, 24, dt);
       }
 
-      // 畫面左側手 (leftHand) 對應面向鏡頭角色的右臂 ('right')；畫面右側手 (rightHand) 對應角色左臂 ('left')
-      driveArmAndFingers(humanoid, 'right', leftHand, t, dt);
-      driveArmAndFingers(humanoid, 'left', rightHand, t, dt);
+      // 畫面左側 (leftArm / leftHand) 對應角色右臂 ('right')；畫面右側 (rightArm / rightHand) 對應角色左臂 ('left')
+      driveArmAndFingers1To1(humanoid, 'right', leftArm, leftHand, rigSign, dt);
+      driveArmAndFingers1To1(humanoid, 'left', rightArm, rightHand, rigSign, dt);
     }
 
     currentVrm.update(dt);

@@ -13,6 +13,15 @@ const HAND_CONNECTIONS: [number, number][] = [
   [0, 17],
 ];
 
+// debugPosePoints 順序：[0:左肩, 1:右肩, 2:左肘, 3:右肘, 4:左腕, 5:右腕]
+const POSE_UPPER_CONNECTIONS: [number, number][] = [
+  [0, 1],
+  [0, 2],
+  [2, 4],
+  [1, 3],
+  [3, 5],
+];
+
 interface CameraPreviewProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   trackingRef: React.MutableRefObject<TrackingFrame>;
@@ -23,6 +32,8 @@ interface CameraPreviewProps {
   showFps: boolean;
   fps: number;
   hasFace: boolean;
+  hasPose?: boolean;
+  hasHands?: boolean;
   gestureBadge: string | null;
   onStartCamera: () => void;
   onStartDemo: () => void;
@@ -39,6 +50,8 @@ export default function CameraPreview({
   showFps,
   fps,
   hasFace,
+  hasPose = false,
+  hasHands = false,
   gestureBadge,
   onStartCamera,
   onStartDemo,
@@ -61,6 +74,31 @@ export default function CameraPreview({
 
           if (showSkeleton && status === 'streaming') {
             const frame = trackingRef.current;
+
+            // 上半身肩肘腕骨架連線
+            if (frame.debugPosePoints && frame.debugPosePoints.length >= 6) {
+              ctx.strokeStyle = '#34d399';
+              ctx.lineWidth = 2.5;
+              ctx.shadowColor = '#10b981';
+              ctx.shadowBlur = 5;
+              for (const [a, b] of POSE_UPPER_CONNECTIONS) {
+                const pa = frame.debugPosePoints[a];
+                const pb = frame.debugPosePoints[b];
+                if (pa && pb) {
+                  ctx.beginPath();
+                  ctx.moveTo(pa.x * w, pa.y * h);
+                  ctx.lineTo(pb.x * w, pb.y * h);
+                  ctx.stroke();
+                }
+              }
+              ctx.fillStyle = '#6ee7b7';
+              for (const pt of frame.debugPosePoints) {
+                if (!pt) continue;
+                ctx.beginPath();
+                ctx.arc(pt.x * w, pt.y * h, 3.2, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
 
             if (frame.debugFacePoints.length > 0) {
               ctx.fillStyle = '#38bdf8';
@@ -193,14 +231,24 @@ export default function CameraPreview({
           {status === 'streaming' && (
             <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1">
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md border ${
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md border ${
                   hasFace
                     ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40'
                     : 'bg-rose-500/30 text-rose-200 border-rose-400/40'
                 }`}
               >
-                {hasFace ? '臉部已鎖定' : '未偵測到臉部'}
+                {hasFace ? '臉部 1:1' : '未見臉部'}
               </span>
+              {hasPose && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md border bg-sky-500/25 text-sky-200 border-sky-400/40">
+                  肩肘 1:1
+                </span>
+              )}
+              {hasHands && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium backdrop-blur-md border bg-amber-500/25 text-amber-200 border-amber-400/40">
+                  五指 1:1
+                </span>
+              )}
             </div>
           )}
 

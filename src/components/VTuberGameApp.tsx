@@ -74,6 +74,8 @@ export default function VTuberGameApp() {
     errorMessage,
     fps,
     hasFace,
+    hasPose,
+    hasHands,
     gestureBadge,
     demoPose,
     setDemoPose,
@@ -208,7 +210,7 @@ export default function VTuberGameApp() {
               JCMKEC 校園 VTuber 互動廣播台
             </h1>
             <p className="text-[11px] text-slate-300 hidden sm:block">
-              AI 即時表情與多元手勢捕捉（✌️ V字 / 👍 比讚 / 👌 OK / ✊ 握拳 / 🙌 歡呼 / 👋 揮手）
+              1:1 真實全身與五指即時動捕（五官視線 · 肩肘手腕 3D · 單指獨立彎曲與翻掌全同步）
             </p>
           </div>
         </div>
@@ -254,6 +256,8 @@ export default function VTuberGameApp() {
                 showFps={showFps}
                 fps={fps}
                 hasFace={hasFace}
+                hasPose={hasPose}
+                hasHands={hasHands}
                 gestureBadge={gestureBadge}
                 onStartCamera={startCamera}
                 onStartDemo={startDemoMode}
@@ -278,9 +282,9 @@ export default function VTuberGameApp() {
               </div>
             ) : (
               <div className="pointer-events-auto ml-auto px-3.5 py-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-amber-400/35 text-xs text-amber-200 shadow-lg">
-                <span className="font-bold">🏫 校園自由展示模式</span>
+                <span className="font-bold">🏫 1:1 自由全身動捕模式</span>
                 <span className="text-slate-300 ml-2">
-                  對鏡頭比出 ✌️ / 👍 / 👌 / ✊ / 🙌 即可驅動角色手指，滾輪可縮放檢視全身校服
+                  開啟鏡頭後角色會完全跟隨您的肩肘、手腕翻轉與每根手指彎曲同步動作（非預設罐頭姿勢）
                 </span>
               </div>
             )}
