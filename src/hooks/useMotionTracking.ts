@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FaceLandmarker, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import {
+  BodyTrackingMode,
   CameraStatus,
   DemoPoseKey,
   HandGesture,
   HandState,
+  LowerBodyKinematics,
   Point2D,
   TrackingFrame,
 } from '@/types/tracking';
@@ -20,6 +22,7 @@ import {
 } from '@/lib/motionFilter';
 import {
   buildDemoHandKinematics,
+  buildDemoLowerBodyKinematics,
   createNeutralTorsoKinematics,
   solveHandOrientationAndFingers,
   solvePoseTorsoAndArms,
@@ -142,7 +145,32 @@ function classifyHandGesture(
   return { gesture: 'none', openness, palmScale: palmSize };
 }
 
-export function formatGestureBadge(left: HandState, right: HandState): string | null {
+export function formatGestureBadge(
+  left: HandState,
+  right: HandState,
+  lowerBody?: LowerBodyKinematics
+): string | null {
+  if (lowerBody?.tracked) {
+    if (lowerBody.jumpOffset > 0.05) {
+      return '🚀 全身跳躍同步！';
+    }
+    if (
+      left.visible &&
+      left.isRaised &&
+      right.visible &&
+      right.isRaised &&
+      Math.abs(lowerBody.rightLeg.upperDir.x - lowerBody.leftLeg.upperDir.x) > 0.52
+    ) {
+      return '⭐ 全身開合跳同步！';
+    }
+    if (lowerBody.crouchRatio > 0.17) {
+      return '🏋️ 全身深蹲同步 (1:1)';
+    }
+    if (!lowerBody.leftLeg.isPlanted || !lowerBody.rightLeg.isPlanted) {
+      return '🦵 單腳抬腿／踢腿 (1:1)';
+    }
+  }
+
   if (left.visible && left.isRaised && right.visible && right.isRaised) {
     if (left.gesture === 'peace' && right.gesture === 'peace') return '✌️✌️ 雙手比 V！';
     if (
@@ -182,6 +210,9 @@ export function formatGestureBadge(left: HandState, right: HandState): string | 
       if (right.visible || left.visible) {
         return '✋ 五指 1:1 即時同步';
       }
+      if (lowerBody?.tracked) {
+        return '🏃 全身雙腿 1:1 同步';
+      }
       return null;
   }
 }
@@ -189,9 +220,21 @@ export function formatGestureBadge(left: HandState, right: HandState): string | 
 interface UseMotionTrackingOptions {
   mirror: boolean;
   sensitivity: number;
+  bodyMode?: BodyTrackingMode;
 }
 
-export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOptions) {
+const FULL_BODY_ONLY_DEMO_POSES: DemoPoseKey[] = [
+  'squat',
+  'high_knee',
+  'jumping_jack',
+  'side_step',
+];
+
+export function useMotionTracking({
+  mirror,
+  sensitivity,
+  bodyMode = 'half',
+}: UseMotionTrackingOptions) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const faceLandmarkerRef = useRef<FaceLandmarker | null>(null);
@@ -216,6 +259,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
   const [hasFace, setHasFace] = useState<boolean>(false);
   const [hasPose, setHasPose] = useState<boolean>(false);
   const [hasHands, setHasHands] = useState<boolean>(false);
+  const [hasLowerBody, setHasLowerBody] = useState<boolean>(false);
   const [gestureBadge, setGestureBadge] = useState<string | null>(null);
   const [demoPose, setDemoPoseState] = useState<DemoPoseKey>('idle');
   const [devices, setDevices] = useState<VideoDeviceOption[]>([]);
@@ -223,12 +267,25 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
 
   const mirrorRef = useRef(mirror);
   const sensitivityRef = useRef(sensitivity);
+  const bodyModeRef = useRef<BodyTrackingMode>(bodyMode);
   useEffect(() => {
     mirrorRef.current = mirror;
   }, [mirror]);
   useEffect(() => {
     sensitivityRef.current = sensitivity;
   }, [sensitivity]);
+  useEffect(() => {
+    bodyModeRef.current = bodyMode;
+    if (bodyMode === 'half') {
+      setHasLowerBody(false);
+      if (FULL_BODY_ONLY_DEMO_POSES.includes(demoPoseRef.current)) {
+        demoPoseRef.current = 'idle';
+        setDemoPoseState('idle');
+      }
+    } else if (status === 'demo') {
+      setHasLowerBody(true);
+    }
+  }, [bodyMode, status]);
 
   const motionEnergyRef = useRef<{
     leftPrevX: number | null;
@@ -238,6 +295,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     prevPitch: number | null;
     nodEnergy: number;
     prevSingleSide: 'left' | 'right';
+    baselineHipY: number | null;
   }>({
     leftPrevX: null,
     rightPrevX: null,
@@ -246,6 +304,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     prevPitch: null,
     nodEnergy: 0,
     prevSingleSide: 'right',
+    baselineHipY: null,
   });
 
   const setDemoPose = useCallback((pose: DemoPoseKey) => {
@@ -519,7 +578,9 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     setHasFace(false);
     setHasPose(false);
     setHasHands(false);
+    setHasLowerBody(false);
     setGestureBadge(null);
+    motionEnergyRef.current.baselineHipY = null;
     trackingRef.current = createDefaultTrackingFrame();
   }, [stopStream]);
 
@@ -533,6 +594,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     setHasFace(true);
     setHasPose(true);
     setHasHands(false);
+    setHasLowerBody(bodyModeRef.current === 'full');
   }, [setDemoPose, stopStream]);
 
   // 自動看門狗 (Watchdog)：防止切換分頁、開啟錄影麥克風或系統休眠導致 <video> 被瀏覽器自動暫停或黑畫面
@@ -585,6 +647,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     let lastBadgeStr: string | null = null;
     let prevPoseFlag = false;
     let prevHandsFlag = false;
+    let prevLowerBodyFlag = false;
 
     // 建立離屏 2D 緩衝畫布：將 <video> 影格先拷貝至 2D Canvas 再餵給 MediaPipe，徹底解決 Windows Chrome 硬體視訊紋理鎖死黑畫面問題！
     const stagingCanvas =
@@ -615,8 +678,8 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
       norm: undefined,
     };
 
-    const syncBadge = (l: HandState, r: HandState) => {
-      const nextBadge = formatGestureBadge(l, r);
+    const syncBadge = (l: HandState, r: HandState, lower?: LowerBodyKinematics) => {
+      const nextBadge = formatGestureBadge(l, r, lower);
       if (nextBadge !== lastBadgeStr) {
         lastBadgeStr = nextBadge;
         setGestureBadge(nextBadge);
@@ -625,6 +688,11 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
       if (handsVisible !== prevHandsFlag) {
         prevHandsFlag = handsVisible;
         setHasHands(handsVisible);
+      }
+      const lowerVisible = Boolean(lower?.tracked);
+      if (lowerVisible !== prevLowerBodyFlag) {
+        prevLowerBodyFlag = lowerVisible;
+        setHasLowerBody(lowerVisible);
       }
     };
 
@@ -644,16 +712,20 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
       if (status === 'demo') {
         const t = now / 1000;
         const pose = demoPoseRef.current;
+        const currentBodyMode = bodyModeRef.current;
         const autoBlink = Math.sin(t * 1.7) > 0.96 ? 1 : 0;
 
         const leftDemoKin = buildDemoHandKinematics('right', pose, t);
         const rightDemoKin = buildDemoHandKinematics('left', pose, t);
+        const demoLowerBody = buildDemoLowerBodyKinematics(pose, t, currentBodyMode);
+
+        const jackHandsUp = pose === 'jumping_jack' && 0.5 - 0.5 * Math.cos(t * 5.0) > 0.32;
 
         const demoLeftHand: HandState =
-          pose === 'both_hands_up'
+          pose === 'both_hands_up' || jackHandsUp
             ? {
                 visible: true,
-                wrist: { x: 0.22, y: 0.30 + Math.sin(t * 7) * 0.03, z: 0 },
+                wrist: { x: 0.22, y: 0.28 + Math.sin(t * 7) * 0.03, z: 0 },
                 palmScale: 0.16,
                 openness: 0.95,
                 isRaised: true,
@@ -677,10 +749,10 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
             basis: rightDemoKin.basis,
             fingers: rightDemoKin.fingers,
           };
-        } else if (pose === 'both_hands_up') {
+        } else if (pose === 'both_hands_up' || jackHandsUp) {
           demoRightHand = {
             visible: true,
-            wrist: { x: 0.78, y: 0.30 + Math.sin(t * 7 + 0.6) * 0.03, z: 0 },
+            wrist: { x: 0.78, y: 0.28 + Math.sin(t * 7 + 0.6) * 0.03, z: 0 },
             palmScale: 0.16,
             openness: 0.95,
             isRaised: true,
@@ -689,7 +761,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
             basis: rightDemoKin.basis,
             fingers: rightDemoKin.fingers,
           };
-        } else if (pose === 'peace_sign') {
+        } else if (pose === 'peace_sign' || pose === 'side_step') {
           demoRightHand = {
             visible: true,
             wrist: { x: 0.74, y: 0.38, z: 0 },
@@ -745,7 +817,9 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           pose === 'ok_sign' ||
           pose === 'fist_cheer' ||
           pose === 'both_hands_up' ||
-          pose === 'wave_hand';
+          pose === 'wave_hand' ||
+          pose === 'jumping_jack' ||
+          pose === 'side_step';
 
         const demoPitch =
           pose === 'polite_nod'
@@ -820,12 +894,13 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           },
           torso: {
             hasPose: true,
-            pitch: pose === 'polite_nod' ? -0.18 : 0,
+            pitch: pose === 'polite_nod' ? -0.18 : pose === 'squat' ? -0.16 : 0,
             yaw: Math.sin(t * 0.9) * 0.05,
             roll: demoRoll * 0.4,
           },
           leftArm: leftDemoKin.arm,
           rightArm: rightDemoKin.arm,
+          lowerBody: demoLowerBody,
           nodIntensity: pose === 'polite_nod' ? 0.95 : 0,
           leftHand: demoLeftHand,
           rightHand: demoRightHand,
@@ -835,7 +910,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           fps: trackingRef.current.fps,
         };
 
-        syncBadge(demoLeftHand, demoRightHand);
+        syncBadge(demoLeftHand, demoRightHand, demoLowerBody);
         trackingRef.current = smoothTrackingFrame(trackingRef.current, target, dt);
         rafId = requestAnimationFrame(loop);
         return;
@@ -863,6 +938,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
         videoStepCounter++;
         const isMirror = mirrorRef.current;
         const sens = sensitivityRef.current;
+        const currentBodyMode = bodyModeRef.current;
 
         try {
           // 將硬體視訊幀複製一次到 2D Staging Canvas，供後續推論安全讀取
@@ -881,8 +957,11 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
           // 1. 每幀臉部五官、眼球視線與頭部 3D 追蹤
           const faceResult = faceLandmarker.detectForVideo(inferenceSource, mpTimestamp);
 
-          // 2. 奇數幀執行上半身 PoseLandmarker
-          if (poseLandmarker && (videoStepCounter % 2 === 1 || !cachedPose.norm)) {
+          // 2. 全身模式下每幀執行 PoseLandmarker 以即時捕捉深蹲／踢腿／跳躍；半身模式維持奇數幀節能推論
+          if (
+            poseLandmarker &&
+            (currentBodyMode === 'full' || videoStepCounter % 2 === 1 || !cachedPose.norm)
+          ) {
             try {
               const poseResult = poseLandmarker.detectForVideo(inferenceSource, mpTimestamp);
               if (poseResult.landmarks?.[0] && poseResult.worldLandmarks?.[0]) {
@@ -1049,20 +1128,63 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
                 right: nextRight,
                 debugPoints: debugHands,
               };
-              syncBadge(nextLeft, nextRight);
             } catch {
               // 忽略單幀 Hand 推論異常
             }
           }
 
-          // 4. 融合上半身 Pose 與雙手 IK
+          // 4. 融合上半身／全身 Pose 與雙手 IK，並在全身模式下偵測向上跳躍離地高度
           const poseKinematics = solvePoseTorsoAndArms(
             cachedPose.world,
             cachedPose.norm,
             isMirror,
             cachedHands.left,
-            cachedHands.right
+            cachedHands.right,
+            currentBodyMode
           );
+
+          if (currentBodyMode === 'full' && cachedPose.norm && cachedPose.norm.length >= 25) {
+            const s11 = cachedPose.norm[11];
+            const s12 = cachedPose.norm[12];
+            const h23 = cachedPose.norm[23];
+            const h24 = cachedPose.norm[24];
+            if (
+              (s11?.visibility ?? 0) > 0.35 &&
+              (s12?.visibility ?? 0) > 0.35 &&
+              (h23?.visibility ?? 0) > 0.35 &&
+              (h24?.visibility ?? 0) > 0.35
+            ) {
+              const shoulderScreenY = (s11.y + s12.y) * 0.5;
+              const hipScreenY = (h23.y + h24.y) * 0.5;
+              const torsoScreenH = Math.max(0.11, hipScreenY - shoulderScreenY);
+              const me = motionEnergyRef.current;
+
+              if (me.baselineHipY === null) {
+                me.baselineHipY = hipScreenY;
+              } else if (poseKinematics.lowerBody.crouchRatio < 0.085) {
+                // 深蹲期間鎖定站立基準高度，避免深蹲起立誤判為跳躍；站直時平滑校正基準線
+                const adaptRate =
+                  hipScreenY >= me.baselineHipY - 0.015 * torsoScreenH ? 2.4 : 0.55;
+                me.baselineHipY +=
+                  (hipScreenY - me.baselineHipY) * Math.min(1, dt * adaptRate);
+              }
+
+              const riseRatio = (me.baselineHipY - hipScreenY) / torsoScreenH;
+              if (riseRatio > 0.11 && poseKinematics.lowerBody.crouchRatio < 0.18) {
+                const jumpVal = clamp((riseRatio - 0.11) * 0.55 * sens, 0, 0.28);
+                poseKinematics.lowerBody.jumpOffset = jumpVal;
+                if (jumpVal > 0.045) {
+                  poseKinematics.lowerBody.leftLeg.isPlanted = false;
+                  poseKinematics.lowerBody.rightLeg.isPlanted = false;
+                }
+              }
+            }
+          } else {
+            motionEnergyRef.current.baselineHipY = null;
+          }
+
+          syncBadge(cachedHands.left, cachedHands.right, poseKinematics.lowerBody);
+
           if (poseKinematics.torso.hasPose !== prevPoseFlag) {
             prevPoseFlag = poseKinematics.torso.hasPose;
             setHasPose(poseKinematics.torso.hasPose);
@@ -1249,6 +1371,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
               torso: poseKinematics.torso,
               leftArm: poseKinematics.leftArm,
               rightArm: poseKinematics.rightArm,
+              lowerBody: poseKinematics.lowerBody,
               nodIntensity: me.nodEnergy,
               leftHand: cachedHands.left,
               rightHand: cachedHands.right,
@@ -1270,6 +1393,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
               : createNeutralTorsoKinematics();
             idleFallback.leftArm = poseKinematics.leftArm;
             idleFallback.rightArm = poseKinematics.rightArm;
+            idleFallback.lowerBody = poseKinematics.lowerBody;
             idleFallback.leftHand = cachedHands.left;
             idleFallback.rightHand = cachedHands.right;
             idleFallback.debugPosePoints = poseKinematics.debugPosePoints;
@@ -1309,6 +1433,7 @@ export function useMotionTracking({ mirror, sensitivity }: UseMotionTrackingOpti
     hasFace,
     hasPose,
     hasHands,
+    hasLowerBody,
     gestureBadge,
     demoPose,
     devices,

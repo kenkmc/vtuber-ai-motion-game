@@ -113,7 +113,13 @@ export default function ChallengeBanner({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200">
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                    challenge.category === '體育律動'
+                      ? 'bg-emerald-500/30 text-emerald-200'
+                      : 'bg-amber-500/25 text-amber-200'
+                  }`}
+                >
                   {challenge.category}
                 </span>
                 <span

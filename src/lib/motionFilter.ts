@@ -6,6 +6,8 @@ import {
   HandFingerRig,
   HandState,
   HeadRotation,
+  LegKinematics,
+  LowerBodyKinematics,
   Point3D,
   ThumbJointAngles,
   TorsoKinematics,
@@ -15,6 +17,7 @@ import {
   createNeutralArmKinematics,
   createNeutralFingerRig,
   createNeutralHandBasis,
+  createNeutralLowerBodyKinematics,
   createNeutralTorsoKinematics,
   vCross,
   vLerpNorm,
@@ -116,6 +119,7 @@ export function createDefaultTrackingFrame(): TrackingFrame {
     torso: createNeutralTorsoKinematics(),
     leftArm: createNeutralArmKinematics('right'),
     rightArm: createNeutralArmKinematics('left'),
+    lowerBody: createNeutralLowerBodyKinematics(),
     nodIntensity: 0,
     leftHand: createEmptyHandState(0.25, 'right'),
     rightHand: createEmptyHandState(0.75, 'left'),
@@ -188,6 +192,34 @@ function smoothArm(p: ArmKinematics, t: ArmKinematics, lambda: number, dt: numbe
   };
 }
 
+function smoothLeg(p: LegKinematics, t: LegKinematics, lambda: number, dt: number): LegKinematics {
+  const alpha = 1 - Math.exp(-lambda * Math.max(0.001, Math.min(dt, 0.1)));
+  return {
+    tracked: t.tracked,
+    upperDir: vLerpNorm(p.upperDir, t.upperDir, alpha, t.upperDir),
+    lowerDir: vLerpNorm(p.lowerDir, t.lowerDir, alpha, t.lowerDir),
+    isPlanted: t.isPlanted,
+  };
+}
+
+function smoothLowerBody(
+  p: LowerBodyKinematics,
+  t: LowerBodyKinematics,
+  lambda: number,
+  dt: number
+): LowerBodyKinematics {
+  return {
+    tracked: t.tracked,
+    pelvisRoll: damp(p.pelvisRoll, t.pelvisRoll, 12, dt),
+    pelvisYaw: damp(p.pelvisYaw, t.pelvisYaw, 12, dt),
+    hipOffsetX: damp(p.hipOffsetX, t.hipOffsetX, 12, dt),
+    crouchRatio: damp(p.crouchRatio, t.crouchRatio, 16, dt),
+    jumpOffset: damp(p.jumpOffset, t.jumpOffset, 18, dt),
+    leftLeg: smoothLeg(p.leftLeg, t.leftLeg, lambda, dt),
+    rightLeg: smoothLeg(p.rightLeg, t.rightLeg, lambda, dt),
+  };
+}
+
 export function smoothTrackingFrame(
   prev: TrackingFrame,
   target: TrackingFrame,
@@ -256,6 +288,7 @@ export function smoothTrackingFrame(
     torso,
     leftArm: smoothArm(prev.leftArm, target.leftArm, armLambda, dt),
     rightArm: smoothArm(prev.rightArm, target.rightArm, armLambda, dt),
+    lowerBody: smoothLowerBody(prev.lowerBody, target.lowerBody, armLambda, dt),
     nodIntensity: damp(prev.nodIntensity, target.nodIntensity, 12, dt),
     leftHand: smoothHand(prev.leftHand, target.leftHand, 'right'),
     rightHand: smoothHand(prev.rightHand, target.rightHand, 'left'),

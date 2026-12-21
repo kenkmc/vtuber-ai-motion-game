@@ -10,7 +10,7 @@ import {
   EyeOff,
   RefreshCw,
 } from 'lucide-react';
-import { CameraStatus, TrackingFrame } from '@/types/tracking';
+import { BodyTrackingMode, CameraStatus, TrackingFrame } from '@/types/tracking';
 import { VideoDeviceOption } from '@/hooks/useMotionTracking';
 
 const HAND_CONNECTIONS: [number, number][] = [
@@ -30,10 +30,21 @@ const POSE_UPPER_CONNECTIONS: [number, number][] = [
   [3, 5],
 ];
 
+const POSE_LOWER_CONNECTIONS: [number, number][] = [
+  [0, 6],
+  [1, 7],
+  [6, 7],
+  [6, 8],
+  [8, 10],
+  [7, 9],
+  [9, 11],
+];
+
 interface CameraPreviewProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   trackingRef: React.MutableRefObject<TrackingFrame>;
   status: CameraStatus;
+  bodyMode?: BodyTrackingMode;
   errorMessage: string | null;
   mirror: boolean;
   showSkeleton: boolean;
@@ -42,6 +53,7 @@ interface CameraPreviewProps {
   hasFace: boolean;
   hasPose?: boolean;
   hasHands?: boolean;
+  hasLowerBody?: boolean;
   gestureBadge: string | null;
   devices?: VideoDeviceOption[];
   selectedDeviceId?: string;
@@ -55,6 +67,7 @@ export default function CameraPreview({
   videoRef,
   trackingRef,
   status,
+  bodyMode = 'half',
   errorMessage,
   mirror,
   showSkeleton,
@@ -63,6 +76,7 @@ export default function CameraPreview({
   hasFace,
   hasPose = false,
   hasHands = false,
+  hasLowerBody = false,
   gestureBadge,
   devices = [],
   selectedDeviceId = '',
@@ -115,9 +129,26 @@ export default function CameraPreview({
                   ctx.stroke();
                 }
               }
-              ctx.fillStyle = '#6ee7b7';
-              for (const pt of frame.debugPosePoints) {
+
+              if (frame.debugPosePoints.length >= 12) {
+                ctx.strokeStyle = '#a78bfa';
+                ctx.lineWidth = 2.2;
+                for (const [a, b] of POSE_LOWER_CONNECTIONS) {
+                  const pa = frame.debugPosePoints[a];
+                  const pb = frame.debugPosePoints[b];
+                  if (pa && pb) {
+                    ctx.beginPath();
+                    ctx.moveTo(pa.x * w, pa.y * h);
+                    ctx.lineTo(pb.x * w, pb.y * h);
+                    ctx.stroke();
+                  }
+                }
+              }
+
+              for (let idx = 0; idx < frame.debugPosePoints.length; idx++) {
+                const pt = frame.debugPosePoints[idx];
                 if (!pt) continue;
+                ctx.fillStyle = idx >= 6 ? '#c4b5fd' : '#6ee7b7';
                 ctx.beginPath();
                 ctx.arc(pt.x * w, pt.y * h, 2.8, 0, Math.PI * 2);
                 ctx.fill();
@@ -322,6 +353,17 @@ export default function CameraPreview({
               {hasHands && (
                 <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-amber-500/35 text-amber-100">
                   五指
+                </span>
+              )}
+              {bodyMode === 'full' && (
+                <span
+                  className={`px-1 py-0.2 rounded text-[9px] font-semibold backdrop-blur-sm ${
+                    hasLowerBody
+                      ? 'bg-violet-500/45 text-violet-100'
+                      : 'bg-slate-800/75 text-slate-300'
+                  }`}
+                >
+                  {hasLowerBody ? '雙腿1:1' : '退後拍全身'}
                 </span>
               )}
             </div>

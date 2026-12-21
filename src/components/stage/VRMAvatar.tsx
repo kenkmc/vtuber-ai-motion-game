@@ -5,13 +5,24 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRM, VRMHumanBoneName, VRMHumanoid, VRMUtils } from '@pixiv/three-vrm';
-import { ArmKinematics, FingerJointAngles, HandState, TrackingFrame } from '@/types/tracking';
+import {
+  ArmKinematics,
+  BodyTrackingMode,
+  FingerJointAngles,
+  HandState,
+  LegKinematics,
+  TrackingFrame,
+} from '@/types/tracking';
 import { clamp, damp } from '@/lib/motionFilter';
+import { createNeutralLegKinematics } from '@/lib/kinematics';
+
+const STAGE_FLOOR_Y = -1.112;
 
 interface VRMAvatarProps {
   url: string;
   trackingRef: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
+  bodyMode?: BodyTrackingMode;
   combo?: number;
   onLoaded?: (modelName: string) => void;
   onError?: (errMsg: string) => void;
@@ -68,6 +79,8 @@ const _qLowerWorld = new THREE.Quaternion();
 const _qLowerLocal = new THREE.Quaternion();
 const _qHandWorld = new THREE.Quaternion();
 const _qHandLocal = new THREE.Quaternion();
+const _qFootWorld = new THREE.Quaternion();
+const _qFootLocal = new THREE.Quaternion();
 const _qRel = new THREE.Quaternion();
 const _qTwist = new THREE.Quaternion();
 const _qTargetRig = new THREE.Quaternion();
@@ -277,18 +290,102 @@ function driveArmAndFingers1To1(
   }
 }
 
+/**
+ * 1:1 連續 3D 四元數驅動單側大腿 (UpperLeg)、小腿 (LowerLeg) 與腳掌貼地／離地角度 (Foot)
+ */
+function driveLeg1To1(
+  humanoid: VRMHumanoid,
+  vrmSide: 'left' | 'right',
+  leg: LegKinematics,
+  pelvisYaw: number,
+  rigSign: number,
+  dt: number
+) {
+  const sgn = vrmSide === 'left' ? 1 : -1;
+  const upperLeg = humanoid.getNormalizedBoneNode(
+    vrmSide === 'left' ? 'leftUpperLeg' : 'rightUpperLeg'
+  );
+  const lowerLeg = humanoid.getNormalizedBoneNode(
+    vrmSide === 'left' ? 'leftLowerLeg' : 'rightLowerLeg'
+  );
+  const footBone = humanoid.getNormalizedBoneNode(
+    vrmSide === 'left' ? 'leftFoot' : 'rightFoot'
+  );
+
+  if (!upperLeg || !lowerLeg) return;
+
+  humanoid.normalizedHumanBonesRoot.updateMatrixWorld(true);
+
+  if (upperLeg.parent) {
+    upperLeg.parent.getWorldQuaternion(_qParentRig);
+    _qParentViewer.set(
+      _qParentRig.x * rigSign,
+      _qParentRig.y,
+      _qParentRig.z * rigSign,
+      _qParentRig.w
+    ).normalize();
+  } else {
+    _qParentViewer.identity();
+  }
+
+  // VRM 標準站姿下，大腿與小腿在 T-pose 的靜止延伸方向皆為垂直向下 (0, -1, 0)
+  _vRest.set(0, -1, 0);
+  _vUpper.set(leg.upperDir.x, leg.upperDir.y, leg.upperDir.z).normalize();
+  _vLower.set(leg.lowerDir.x, leg.lowerDir.y, leg.lowerDir.z).normalize();
+
+  _qUpperWorld.setFromUnitVectors(_vRest, _vUpper);
+  _qUpperLocal.copy(_qParentViewer).invert().multiply(_qUpperWorld);
+
+  _qLowerWorld.setFromUnitVectors(_vRest, _vLower);
+  _qLowerLocal.copy(_qUpperWorld).invert().multiply(_qLowerWorld);
+
+  const legSpeed = leg.tracked ? 16 : 10;
+  viewerQuatToRig(_qUpperLocal, rigSign, _qTargetRig);
+  upperLeg.quaternion.slerp(_qTargetRig, slerpAlpha(legSpeed, dt));
+
+  viewerQuatToRig(_qLowerLocal, rigSign, _qTargetRig);
+  lowerLeg.quaternion.slerp(_qTargetRig, slerpAlpha(legSpeed + 2, dt));
+
+  if (footBone) {
+    const footYaw = clamp(pelvisYaw * 0.65 + sgn * 0.07, -0.45, 0.45);
+    if (leg.isPlanted) {
+      // 支撐腳踩地時：保持鞋底水平貼合木地板，避免深蹲時鞋尖刺入地面
+      _eulerTmp.set(0, footYaw, 0, 'YXZ');
+      _qFootWorld.setFromEuler(_eulerTmp);
+    } else {
+      // 抬腿或跳躍離地時：腳踝順著小腿自然微壓腳背 (+0.20 rad)
+      _eulerTmp.set(0.2, footYaw * 0.5, 0, 'YXZ');
+      _qRel.setFromEuler(_eulerTmp);
+      _qFootWorld.copy(_qLowerWorld).multiply(_qRel);
+    }
+
+    _qFootLocal.copy(_qLowerWorld).invert().multiply(_qFootWorld);
+    clampQuatAngle(_qFootLocal, 0.92);
+    viewerQuatToRig(_qFootLocal, rigSign, _qTargetRig);
+    footBone.quaternion.slerp(_qTargetRig, slerpAlpha(18, dt));
+  }
+}
+
 export default function VRMAvatar({
   url,
   trackingRef,
   aiSpeechRef,
+  bodyMode = 'half',
   combo = 0,
   onLoaded,
   onError,
 }: VRMAvatarProps) {
   const [vrm, setVrm] = useState<VRM | null>(null);
   const vrmRef = useRef<VRM | null>(null);
-  const baseYRef = useRef<number>(-1.0);
+  const halfBodyBaseYRef = useRef<number>(-1.0);
+  const fullBodyBaseYRef = useRef<number>(STAGE_FLOOR_Y);
+  const legLengthRef = useRef<number>(0.78);
   const rigSignRef = useRef<number>(1);
+  const bodyModeRef = useRef<BodyTrackingMode>(bodyMode);
+
+  useEffect(() => {
+    bodyModeRef.current = bodyMode;
+  }, [bodyMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -321,16 +418,41 @@ export default function VRMAvatar({
           obj.frustumCulled = false;
         });
 
+        loadedVrm.scene.position.set(0, 0, 0);
         loadedVrm.scene.updateMatrixWorld(true);
+
+        // 量測鞋底最低點與實際大腿+小腿骨骼總長，確保全身模式下任何身高的 VRM 皆精準站在木地板上！
+        const bbox = new THREE.Box3().setFromObject(loadedVrm.scene);
+        const soleLocalY = Number.isFinite(bbox.min.y) ? bbox.min.y : 0;
+        fullBodyBaseYRef.current = STAGE_FLOOR_Y - soleLocalY;
+
+        const hipJoint = loadedVrm.humanoid?.getNormalizedBoneNode('leftUpperLeg');
+        const kneeJoint = loadedVrm.humanoid?.getNormalizedBoneNode('leftLowerLeg');
+        const footJoint = loadedVrm.humanoid?.getNormalizedBoneNode('leftFoot');
+        if (hipJoint && kneeJoint && footJoint) {
+          const pH = new THREE.Vector3();
+          const pK = new THREE.Vector3();
+          const pF = new THREE.Vector3();
+          hipJoint.getWorldPosition(pH);
+          kneeJoint.getWorldPosition(pK);
+          footJoint.getWorldPosition(pF);
+          legLengthRef.current = clamp(pH.distanceTo(pK) + pK.distanceTo(pF), 0.45, 1.15);
+        } else {
+          legLengthRef.current = 0.78;
+        }
+
         const headNode = loadedVrm.humanoid?.getNormalizedBoneNode('head');
         if (headNode) {
           const headWorldPos = new THREE.Vector3();
           headNode.getWorldPosition(headWorldPos);
-          baseYRef.current = 0.30 - headWorldPos.y;
+          halfBodyBaseYRef.current = 0.30 - headWorldPos.y;
         } else {
-          baseYRef.current = -1.0;
+          halfBodyBaseYRef.current = -1.0;
         }
-        loadedVrm.scene.position.y = baseYRef.current;
+        loadedVrm.scene.position.y =
+          bodyModeRef.current === 'full'
+            ? fullBodyBaseYRef.current
+            : halfBodyBaseYRef.current;
 
         if (vrmRef.current) {
           VRMUtils.deepDispose(vrmRef.current.scene);
@@ -374,30 +496,38 @@ export default function VRMAvatar({
     const t = state.clock.elapsedTime;
     const rigSign = rigSignRef.current;
     const frame = trackingRef.current;
-    const { expressions, head, headPosition, torso, leftArm, rightArm, leftHand, rightHand } =
-      frame;
+    const {
+      expressions,
+      head,
+      headPosition,
+      torso,
+      leftArm,
+      rightArm,
+      lowerBody,
+      leftHand,
+      rightHand,
+    } = frame;
+    const isFullBody = bodyModeRef.current === 'full';
 
-    // 1. 身體 3D 位移（跟隨玩家鏡頭內左右／上下／前後遠近移動）
+    // 1. 身體 3D 位移（半身模式跟隨頭部構圖；全身模式精準踩在木地板並支援深蹲接地、跳躍與左右走位）
     const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 6.5)) * 0.012 : 0;
     const breathY = Math.sin(t * 2.1) * 0.005 + celebrateBounce;
-    currentVrm.scene.position.y = damp(
-      currentVrm.scene.position.y,
-      baseYRef.current + breathY + headPosition.y * 0.25,
-      12,
-      dt
-    );
-    currentVrm.scene.position.x = damp(
-      currentVrm.scene.position.x,
-      headPosition.x * 0.42,
-      12,
-      dt
-    );
-    currentVrm.scene.position.z = damp(
-      currentVrm.scene.position.z,
-      headPosition.z * 0.35,
-      10,
-      dt
-    );
+    const targetY = isFullBody
+      ? fullBodyBaseYRef.current +
+        breathY -
+        lowerBody.crouchRatio * legLengthRef.current +
+        lowerBody.jumpOffset
+      : halfBodyBaseYRef.current + breathY + headPosition.y * 0.25;
+    const targetX = isFullBody
+      ? lowerBody.tracked
+        ? lowerBody.hipOffsetX
+        : headPosition.x * 0.55
+      : headPosition.x * 0.42;
+    const targetZ = isFullBody ? headPosition.z * 0.25 : headPosition.z * 0.35;
+
+    currentVrm.scene.position.y = damp(currentVrm.scene.position.y, targetY, 14, dt);
+    currentVrm.scene.position.x = damp(currentVrm.scene.position.x, targetX, 12, dt);
+    currentVrm.scene.position.z = damp(currentVrm.scene.position.z, targetZ, 10, dt);
 
     // 2. 五官 BlendShape 與 5 母音嘴型 (aa / ih / ou / ee / oh) 即時映射
     const em = currentVrm.expressionManager;
@@ -438,9 +568,10 @@ export default function VRMAvatar({
       em.setValue('relaxed', Math.max(0, 0.14 - expressions.mouthOpen * 0.3 - maxBlink * 0.2));
     }
 
-    // 3. 全上半身骨骼四元數驅動
+    // 3. 全身／上半身骨骼四元數驅動
     const humanoid = currentVrm.humanoid;
     if (humanoid) {
+      const hips = humanoid.getNormalizedBoneNode('hips');
       const spine = humanoid.getNormalizedBoneNode('spine');
       const chest = humanoid.getNormalizedBoneNode('chest');
       const upperChest = humanoid.getNormalizedBoneNode('upperChest');
@@ -449,14 +580,23 @@ export default function VRMAvatar({
       const leftEyeBone = humanoid.getNormalizedBoneNode('leftEye');
       const rightEyeBone = humanoid.getNormalizedBoneNode('rightEye');
 
-      // 軀幹旋轉：若有 PoseLandmarker 雙肩追蹤則直接跟隨真實肩膀轉動／側傾／前傾，否則微幅自然跟隨頭部
+      // 骨盆微幅連動（僅全身模式啟用）
+      const hipYaw = isFullBody && lowerBody.tracked ? lowerBody.pelvisYaw * 0.5 : 0;
+      const hipRoll = isFullBody && lowerBody.tracked ? lowerBody.pelvisRoll * 0.55 : 0;
+      if (hips) {
+        slerpBoneEulerViewer(hips, 0, hipYaw, -hipRoll, rigSign, 12, dt);
+      }
+
+      // 軀幹旋轉：扣除骨盆已承擔的轉角，避免上身雙重疊加
       const torsoPitch = torso.hasPose
         ? torso.pitch + (head.pitch < -0.12 ? head.pitch * 0.2 : 0)
         : head.pitch < -0.1
         ? head.pitch * 0.25
         : 0;
-      const torsoYaw = torso.hasPose ? torso.yaw : head.yaw * 0.22;
-      const torsoRoll = torso.hasPose ? torso.roll : head.roll * 0.2;
+      const rawTorsoYaw = torso.hasPose ? torso.yaw : head.yaw * 0.22;
+      const rawTorsoRoll = torso.hasPose ? torso.roll : head.roll * 0.2;
+      const torsoYaw = rawTorsoYaw - hipYaw;
+      const torsoRoll = rawTorsoRoll - hipRoll;
 
       slerpBoneEulerViewer(
         spine,
@@ -488,10 +628,10 @@ export default function VRMAvatar({
         );
       }
 
-      // 扣除軀幹已吸收的旋轉量，確保頸部與頭部呈現真實世界角度不雙倍疊加
+      // 扣除骨盆與軀幹已吸收的旋轉量，確保頸部與頭部呈現真實世界角度不雙倍疊加
       const relPitch = clamp(head.pitch - torsoPitch * 0.55, -0.75, 0.75);
-      const relYaw = clamp(head.yaw - torsoYaw * 0.55, -0.95, 0.95);
-      const relRoll = clamp(head.roll - torsoRoll * 0.55, -0.75, 0.75);
+      const relYaw = clamp(head.yaw - (hipYaw + torsoYaw * 0.55), -0.95, 0.95);
+      const relRoll = clamp(head.roll - (hipRoll + torsoRoll * 0.55), -0.75, 0.75);
 
       slerpBoneEulerViewer(neck, -relPitch * 0.36, relYaw * 0.36, -relRoll * 0.36, rigSign, 18, dt);
       slerpBoneEulerViewer(
@@ -515,6 +655,13 @@ export default function VRMAvatar({
       // 畫面左側 (leftArm / leftHand) 對應角色右臂 ('right')；畫面右側 (rightArm / rightHand) 對應角色左臂 ('left')
       driveArmAndFingers1To1(humanoid, 'right', leftArm, leftHand, rigSign, dt);
       driveArmAndFingers1To1(humanoid, 'left', rightArm, rightHand, rigSign, dt);
+
+      // 下半身雙腿：全身模式即時 1:1 驅動大腿／小腿／腳踝接地，半身模式自動平滑鎖定穩定站姿
+      const activeLeftLeg = isFullBody ? lowerBody.leftLeg : createNeutralLegKinematics('right');
+      const activeRightLeg = isFullBody ? lowerBody.rightLeg : createNeutralLegKinematics('left');
+      const activePelvisYaw = isFullBody ? lowerBody.pelvisYaw : 0;
+      driveLeg1To1(humanoid, 'right', activeLeftLeg, activePelvisYaw, rigSign, dt);
+      driveLeg1To1(humanoid, 'left', activeRightLeg, activePelvisYaw, rigSign, dt);
     }
 
     currentVrm.update(dt);

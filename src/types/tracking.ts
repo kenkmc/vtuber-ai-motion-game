@@ -23,6 +23,8 @@ export type HandGesture =
 
 export type CampusSceneId = 'classroom' | 'auditorium' | 'starlight';
 
+export type BodyTrackingMode = 'half' | 'full';
+
 export interface FaceExpressions {
   /** 畫面左側眼睛閉合度 (鏡像模式下對應玩家左眼) 0 ~ 1 */
   blinkLeft: number;
@@ -147,6 +149,42 @@ export interface HandState {
   fingers: HandFingerRig;
 }
 
+/**
+ * 單側腿部在 Viewer Space (+X 畫面右, +Y 向上, +Z 朝鏡頭) 的即時 3D 骨骼方向
+ */
+export interface LegKinematics {
+  /** 是否有即時腿部追蹤 */
+  tracked: boolean;
+  /** 髖關節至膝蓋單位向量 */
+  upperDir: Point3D;
+  /** 膝蓋至腳踝單位向量 */
+  lowerDir: Point3D;
+  /** 該腳是否踩穩地面（true 時腳底貼平地板，false 時離地自然微壓腳背） */
+  isPlanted: boolean;
+}
+
+/**
+ * 下半身骨盆、雙腿與舞台接地／跳躍運動學狀態（全身模式啟用）
+ */
+export interface LowerBodyKinematics {
+  /** 是否偵測到下半身關鍵點 */
+  tracked: boolean;
+  /** 骨盆左右傾斜（正值右傾、負值左傾，弧度） */
+  pelvisRoll: number;
+  /** 骨盆左右轉向（正值朝畫面右轉、負值朝畫面左轉，弧度） */
+  pelvisYaw: number;
+  /** 角色在舞台上的左右踏步走動位移 (-0.85 ~ +0.85 公尺) */
+  hipOffsetX: number;
+  /** 深蹲／開腿下沉比例 (0 站直 ~ 0.52 深蹲，乘上模型實際腿長即為精準接地高度補償) */
+  crouchRatio: number;
+  /** 向上跳躍離地高度 (0 ~ 0.30 公尺) */
+  jumpOffset: number;
+  /** 畫面左側腿（鏡像模式下對應玩家左腿 -> 角色右腿 'right'） */
+  leftLeg: LegKinematics;
+  /** 畫面右側腿（鏡像模式下對應玩家右腿 -> 角色左腿 'left'） */
+  rightLeg: LegKinematics;
+}
+
 export interface TrackingFrame {
   hasFace: boolean;
   expressions: FaceExpressions;
@@ -158,6 +196,8 @@ export interface TrackingFrame {
   leftArm: ArmKinematics;
   /** 畫面右側手臂（對應角色左臂 'left'）3D 骨骼向量 */
   rightArm: ArmKinematics;
+  /** 下半身骨盆、雙腿與接地／跳躍狀態 */
+  lowerBody: LowerBodyKinematics;
   /** 點頭動作累積強度 0 ~ 1 */
   nodIntensity: number;
   /** 畫面左側的手（鏡像模式下為玩家左手，對應角色右手） */
@@ -166,7 +206,7 @@ export interface TrackingFrame {
   rightHand: HandState;
   /** 除錯骨架預覽用臉部關鍵點（已依鏡像校正 0~1） */
   debugFacePoints: Point2D[];
-  /** 除錯骨架預覽用上半身關鍵點（[左肩, 右肩, 左肘, 右肘, 左腕, 右腕]，已依鏡像校正 0~1） */
+  /** 除錯骨架預覽用身體關鍵點（[0..5 上半身肩肘腕, 6..11 全身模式髖膝踝]，已依鏡像校正 0~1） */
   debugPosePoints: (Point2D | null)[];
   /** 除錯骨架預覽用手部關鍵點（每隻手 21 點，已依鏡像校正 0~1） */
   debugHandsPoints: Point2D[][];
@@ -175,6 +215,10 @@ export interface TrackingFrame {
 
 export type DemoPoseKey =
   | 'idle'
+  | 'squat'
+  | 'high_knee'
+  | 'jumping_jack'
+  | 'side_step'
   | 'peace_sign'
   | 'thumbs_up'
   | 'ok_sign'
@@ -216,15 +260,20 @@ export type ChallengeId =
   | 'mouth_open'
   | 'tilt_left'
   | 'tilt_right'
-  | 'brow_up';
+  | 'brow_up'
+  | 'full_squat'
+  | 'jumping_jack'
+  | 'high_knee';
 
 export interface ChallengeDefinition {
   id: ChallengeId;
   title: string;
   subtitle: string;
   icon: string;
-  /** 任務分類標籤（例如：手勢互動／臉部表情／肢體禮儀） */
-  category: '手勢互動' | '表情挑戰' | '校園禮儀';
+  /** 任務分類標籤（例如：手勢互動／表情挑戰／校園禮儀／體育律動） */
+  category: '手勢互動' | '表情挑戰' | '校園禮儀' | '體育律動';
+  /** 是否僅在「全身模式」下抽題 */
+  requiresFullBody?: boolean;
   /** 單題限時（秒） */
   timeLimitSec: number;
   /** 需維持達標的毫秒數 */

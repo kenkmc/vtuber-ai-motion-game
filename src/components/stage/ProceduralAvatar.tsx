@@ -3,8 +3,9 @@
 import React, { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { TrackingFrame } from '@/types/tracking';
+import { BodyTrackingMode, TrackingFrame } from '@/types/tracking';
 import { damp } from '@/lib/motionFilter';
+import { createNeutralLegKinematics } from '@/lib/kinematics';
 
 const _downAxis = new THREE.Vector3(0, -1, 0);
 const _vDir = new THREE.Vector3();
@@ -15,12 +16,14 @@ const _qLowerLocal = new THREE.Quaternion();
 interface ProceduralAvatarProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
+  bodyMode?: BodyTrackingMode;
   combo: number;
 }
 
 export default function ProceduralAvatar({
   trackingRef,
   aiSpeechRef,
+  bodyMode = 'half',
   combo,
 }: ProceduralAvatarProps) {
   const rootRef = useRef<THREE.Group>(null);
@@ -43,27 +46,36 @@ export default function ProceduralAvatar({
   const rightArmRef = useRef<THREE.Group>(null);
   const leftForearmRef = useRef<THREE.Group>(null);
   const rightForearmRef = useRef<THREE.Group>(null);
+  const leftLegRef = useRef<THREE.Group>(null);
+  const rightLegRef = useRef<THREE.Group>(null);
+  const leftShinRef = useRef<THREE.Group>(null);
+  const rightShinRef = useRef<THREE.Group>(null);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.1);
     const t = state.clock.elapsedTime;
     const frame = trackingRef.current;
-    const { expressions, head, headPosition, torso, leftArm, rightArm } = frame;
+    const { expressions, head, headPosition, torso, leftArm, rightArm, lowerBody } = frame;
+    const isFullBody = bodyMode === 'full';
 
-    // 1. 身體呼吸與即時軀幹傾斜／轉身
+    // 1. 身體呼吸與即時軀幹傾斜／轉身（全身模式支援深蹲接地、跳躍與左右踏步）
     if (rootRef.current) {
       const celebrateBounce = combo >= 3 ? Math.abs(Math.sin(t * 7)) * 0.02 : 0;
       const breathY = Math.sin(t * 2.2) * 0.01 + celebrateBounce;
       const tYaw = torso.hasPose ? torso.yaw : head.yaw * 0.25;
       const tRoll = torso.hasPose ? torso.roll : head.roll * 0.22;
       const tPitch = torso.hasPose ? torso.pitch : 0;
-      rootRef.current.position.x = damp(rootRef.current.position.x, headPosition.x * 0.7, 10, dt);
-      rootRef.current.position.y = damp(
-        rootRef.current.position.y,
-        -0.52 + breathY + headPosition.y * 0.35,
-        10,
-        dt
-      );
+      const targetX = isFullBody
+        ? lowerBody.tracked
+          ? lowerBody.hipOffsetX
+          : headPosition.x * 0.7
+        : headPosition.x * 0.7;
+      const targetY = isFullBody
+        ? -0.32 + breathY - lowerBody.crouchRatio * 0.58 + lowerBody.jumpOffset
+        : -0.52 + breathY + headPosition.y * 0.35;
+
+      rootRef.current.position.x = damp(rootRef.current.position.x, targetX, 12, dt);
+      rootRef.current.position.y = damp(rootRef.current.position.y, targetY, 12, dt);
       rootRef.current.rotation.x = damp(rootRef.current.rotation.x, -tPitch * 0.6, 10, dt);
       rootRef.current.rotation.z = damp(rootRef.current.rotation.z, -tRoll * 0.7, 10, dt);
       rootRef.current.rotation.y = damp(rootRef.current.rotation.y, tYaw * 0.7, 10, dt);
@@ -168,6 +180,32 @@ export default function ProceduralAvatar({
       rightArmRef.current.quaternion.slerp(_qUpper, armAlpha);
       rightForearmRef.current.quaternion.slerp(_qLowerLocal, armAlpha);
     }
+
+    // 9. 雙腿 1:1 3D 向量四元數驅動
+    const activeLeftLeg = isFullBody ? lowerBody.leftLeg : createNeutralLegKinematics('right');
+    const activeRightLeg = isFullBody ? lowerBody.rightLeg : createNeutralLegKinematics('left');
+
+    if (leftLegRef.current && leftShinRef.current) {
+      _vDir.set(activeLeftLeg.upperDir.x, activeLeftLeg.upperDir.y, activeLeftLeg.upperDir.z).normalize();
+      _qUpper.setFromUnitVectors(_downAxis, _vDir);
+      _vDir.set(activeLeftLeg.lowerDir.x, activeLeftLeg.lowerDir.y, activeLeftLeg.lowerDir.z).normalize();
+      _qLowerWorld.setFromUnitVectors(_downAxis, _vDir);
+      _qLowerLocal.copy(_qUpper).invert().multiply(_qLowerWorld);
+
+      leftLegRef.current.quaternion.slerp(_qUpper, armAlpha);
+      leftShinRef.current.quaternion.slerp(_qLowerLocal, armAlpha);
+    }
+
+    if (rightLegRef.current && rightShinRef.current) {
+      _vDir.set(activeRightLeg.upperDir.x, activeRightLeg.upperDir.y, activeRightLeg.upperDir.z).normalize();
+      _qUpper.setFromUnitVectors(_downAxis, _vDir);
+      _vDir.set(activeRightLeg.lowerDir.x, activeRightLeg.lowerDir.y, activeRightLeg.lowerDir.z).normalize();
+      _qLowerWorld.setFromUnitVectors(_downAxis, _vDir);
+      _qLowerLocal.copy(_qUpper).invert().multiply(_qLowerWorld);
+
+      rightLegRef.current.quaternion.slerp(_qUpper, armAlpha);
+      rightShinRef.current.quaternion.slerp(_qLowerLocal, armAlpha);
+    }
   });
 
   return (
@@ -240,6 +278,44 @@ export default function ProceduralAvatar({
           <mesh position={[0, -0.23, 0]} scale={[1.1, 1.2, 0.7]}>
             <sphereGeometry args={[0.056, 16, 16]} />
             <meshStandardMaterial color="#ffe4d6" roughness={0.45} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* === 畫面左側腿部 (-X) === */}
+      <group ref={leftLegRef} position={[-0.1, -0.2, 0]}>
+        <mesh position={[0, -0.14, 0]}>
+          <capsuleGeometry args={[0.064, 0.2, 8, 16]} />
+          <meshStandardMaterial color="#ffe4d6" roughness={0.45} />
+        </mesh>
+        <group ref={leftShinRef} position={[0, -0.29, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <capsuleGeometry args={[0.054, 0.2, 8, 16]} />
+            <meshStandardMaterial color="#1e1b4b" roughness={0.5} />
+          </mesh>
+          {/* 白色校園運動鞋 */}
+          <mesh position={[0, -0.27, 0.035]} scale={[1.05, 0.72, 1.55]}>
+            <sphereGeometry args={[0.068, 16, 16]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.45} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* === 畫面右側腿部 (+X) === */}
+      <group ref={rightLegRef} position={[0.1, -0.2, 0]}>
+        <mesh position={[0, -0.14, 0]}>
+          <capsuleGeometry args={[0.064, 0.2, 8, 16]} />
+          <meshStandardMaterial color="#ffe4d6" roughness={0.45} />
+        </mesh>
+        <group ref={rightShinRef} position={[0, -0.29, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <capsuleGeometry args={[0.054, 0.2, 8, 16]} />
+            <meshStandardMaterial color="#1e1b4b" roughness={0.5} />
+          </mesh>
+          {/* 白色校園運動鞋 */}
+          <mesh position={[0, -0.27, 0.035]} scale={[1.05, 0.72, 1.55]}>
+            <sphereGeometry args={[0.068, 16, 16]} />
+            <meshStandardMaterial color="#f8fafc" roughness={0.45} />
           </mesh>
         </group>
       </group>

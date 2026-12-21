@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppMode,
+  BodyTrackingMode,
   ChallengeDefinition,
   ChatMessage,
   GameStats,
@@ -75,11 +76,17 @@ export interface FeedbackBanner {
 
 interface UseGameEngineOptions {
   mode: AppMode;
+  bodyMode?: BodyTrackingMode;
   trackingRef: React.MutableRefObject<TrackingFrame>;
   sensitivity: number;
 }
 
-export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineOptions) {
+export function useGameEngine({
+  mode,
+  bodyMode = 'half',
+  trackingRef,
+  sensitivity,
+}: UseGameEngineOptions) {
   const [gamePhase, setGamePhase] = useState<GamePhase>('ready');
   const [currentChallenge, setCurrentChallenge] = useState<ChallengeDefinition>(CHALLENGES[0]);
   const [roundTimeLeft, setRoundTimeLeft] = useState<number>(ROUND_DURATION_SEC);
@@ -205,8 +212,13 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
     soundFX.playGameOver(finalStats.score >= 1200);
   }, []);
 
+  const bodyModeRef = useRef<BodyTrackingMode>(bodyMode);
+  useEffect(() => {
+    bodyModeRef.current = bodyMode;
+  }, [bodyMode]);
+
   const startGame = useCallback(() => {
-    const first = pickNextChallenge(undefined, true);
+    const first = pickNextChallenge(undefined, true, bodyModeRef.current);
     const savedHigh =
       typeof window !== 'undefined'
         ? Number(window.localStorage.getItem(HIGH_SCORE_KEY) || '0') || 0
@@ -266,7 +278,12 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
 
   const skipChallenge = useCallback(() => {
     if (gamePhase !== 'playing') return;
-    const next = pickNextChallenge(stateRef.current.currentChallenge.id);
+    const next = pickNextChallenge(
+      stateRef.current.currentChallenge.id,
+      false,
+      bodyModeRef.current
+    );
+    stateRef.current.currentChallenge = next;
     stateRef.current.holdMs = 0;
     stateRef.current.taskTimeLeft = next.timeLimitSec;
     stateRef.current.lastTickSec = -1;
@@ -279,6 +296,20 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
       hype: Math.max(5, prev.hype - 8),
     }));
   }, [gamePhase]);
+
+  // 若遊戲中途從「全身」切回「半身」且當前題目需全身，自動無懲罰換成半身題目
+  useEffect(() => {
+    if (gamePhase === 'playing' && bodyMode === 'half' && currentChallenge.requiresFullBody) {
+      const replacement = pickNextChallenge(currentChallenge.id, false, 'half');
+      stateRef.current.currentChallenge = replacement;
+      stateRef.current.holdMs = 0;
+      stateRef.current.taskTimeLeft = replacement.timeLimitSec;
+      stateRef.current.lastTickSec = -1;
+      setCurrentChallenge(replacement);
+      setTaskTimeLeft(replacement.timeLimitSec);
+      setHoldProgress(0);
+    }
+  }, [bodyMode, currentChallenge, gamePhase]);
 
   useEffect(() => {
     if (mode !== 'game' || gamePhase !== 'playing') return;
@@ -389,7 +420,7 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
           });
         }
 
-        const nextTask = pickNextChallenge(s.currentChallenge.id);
+        const nextTask = pickNextChallenge(s.currentChallenge.id, false, bodyModeRef.current);
         s.currentChallenge = nextTask;
         s.taskTimeLeft = nextTask.timeLimitSec;
         s.holdMs = 0;
@@ -439,7 +470,7 @@ export function useGameEngine({ mode, trackingRef, sensitivity }: UseGameEngineO
           return;
         }
 
-        const nextTask = pickNextChallenge(s.currentChallenge.id);
+        const nextTask = pickNextChallenge(s.currentChallenge.id, false, bodyModeRef.current);
         s.currentChallenge = nextTask;
         s.taskTimeLeft = nextTask.timeLimitSec;
         s.holdMs = 0;

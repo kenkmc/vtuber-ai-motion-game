@@ -1,10 +1,13 @@
 import {
   ArmKinematics,
+  BodyTrackingMode,
   DemoPoseKey,
   FingerJointAngles,
   HandBasis3D,
   HandFingerRig,
   HandState,
+  LegKinematics,
+  LowerBodyKinematics,
   Point2D,
   Point3D,
   ThumbJointAngles,
@@ -126,6 +129,33 @@ export function createNeutralTorsoKinematics(): TorsoKinematics {
     yaw: 0,
     roll: 0,
   };
+}
+
+export function createNeutralLegKinematics(vrmSide: 'left' | 'right'): LegKinematics {
+  const sgn = vrmSide === 'left' ? 1 : -1;
+  return {
+    tracked: false,
+    upperDir: vNorm({ x: sgn * 0.045, y: -0.998, z: 0.01 }),
+    lowerDir: vNorm({ x: sgn * 0.03, y: -0.999, z: -0.02 }),
+    isPlanted: true,
+  };
+}
+
+export function createNeutralLowerBodyKinematics(): LowerBodyKinematics {
+  return {
+    tracked: false,
+    pelvisRoll: 0,
+    pelvisYaw: 0,
+    hipOffsetX: 0,
+    crouchRatio: 0,
+    jumpOffset: 0,
+    leftLeg: createNeutralLegKinematics('right'),
+    rightLeg: createNeutralLegKinematics('left'),
+  };
+}
+
+function computeLegReachFraction(leg: LegKinematics): number {
+  return 0.5 * Math.max(0, -leg.upperDir.y) + 0.5 * Math.max(0, -leg.lowerDir.y);
 }
 
 /**
@@ -314,7 +344,7 @@ interface PoseLandmarkItem {
 }
 
 /**
- * 從 MediaPipe PoseLandmarker 解算上半身軀幹 3D 轉動與雙臂上臂／前臂真實 3D 向量，
+ * 從 MediaPipe PoseLandmarker 解算上半身軀幹、雙臂，以及（全身模式下）下半身骨盆、大腿、小腿與接地補償，
  * 並與 HandLandmarker 手腕無縫融合
  */
 export function solvePoseTorsoAndArms(
@@ -322,11 +352,13 @@ export function solvePoseTorsoAndArms(
   poseNorm: PoseLandmarkItem[] | undefined,
   isMirror: boolean,
   leftHand: HandState,
-  rightHand: HandState
+  rightHand: HandState,
+  bodyMode: BodyTrackingMode = 'half'
 ): {
   torso: TorsoKinematics;
   leftArm: ArmKinematics; // 畫面左側 -> VRM 'right'
   rightArm: ArmKinematics; // 畫面右側 -> VRM 'left'
+  lowerBody: LowerBodyKinematics;
   debugPosePoints: (Point2D | null)[];
 } {
   if (!poseWorld || poseWorld.length < 17 || !poseNorm || poseNorm.length < 17) {
@@ -334,13 +366,18 @@ export function solvePoseTorsoAndArms(
       torso: createNeutralTorsoKinematics(),
       leftArm: solveTwoBoneArmIK('right', leftHand),
       rightArm: solveTwoBoneArmIK('left', rightHand),
+      lowerBody: createNeutralLowerBodyKinematics(),
       debugPosePoints: [],
     };
   }
 
-  // 當鏡像開啟時：畫面左側 (-X, VRM 'right') 對應玩家自身左臂 (11->13->15)；畫面右側 (+X, VRM 'left') 對應玩家自身右臂 (12->14->16)
-  const screenLeftIdx = isMirror ? { s: 11, e: 13, w: 15, h: 23 } : { s: 12, e: 14, w: 16, h: 24 };
-  const screenRightIdx = isMirror ? { s: 12, e: 14, w: 16, h: 24 } : { s: 11, e: 13, w: 15, h: 23 };
+  // 當鏡像開啟時：畫面左側 (-X, VRM 'right') 對應玩家自身左側 (11->13->15, 23->25->27)；畫面右側 (+X, VRM 'left') 對應玩家自身右側 (12->14->16, 24->26->28)
+  const screenLeftIdx = isMirror
+    ? { s: 11, e: 13, w: 15, h: 23, k: 25, a: 27 }
+    : { s: 12, e: 14, w: 16, h: 24, k: 26, a: 28 };
+  const screenRightIdx = isMirror
+    ? { s: 12, e: 14, w: 16, h: 24, k: 26, a: 28 }
+    : { s: 11, e: 13, w: 15, h: 23, k: 25, a: 27 };
 
   const mapNormPt = (idx: number, minVis = 0.3): Point2D | null => {
     const p = poseNorm[idx];
@@ -359,6 +396,17 @@ export function solvePoseTorsoAndArms(
     mapNormPt(screenLeftIdx.w, 0.25),
     mapNormPt(screenRightIdx.w, 0.25),
   ];
+
+  if (bodyMode === 'full' && poseNorm.length >= 29) {
+    debugPosePoints.push(
+      mapNormPt(screenLeftIdx.h, 0.25),
+      mapNormPt(screenRightIdx.h, 0.25),
+      mapNormPt(screenLeftIdx.k, 0.22),
+      mapNormPt(screenRightIdx.k, 0.22),
+      mapNormPt(screenLeftIdx.a, 0.2),
+      mapNormPt(screenRightIdx.a, 0.2)
+    );
+  }
 
   // 1. 軀幹 3D 轉身 (Yaw)、側傾 (Roll)、前傾鞠躬 (Pitch)
   const sLVis = poseNorm[screenLeftIdx.s]?.visibility ?? 0;
@@ -469,10 +517,138 @@ export function solvePoseTorsoAndArms(
     };
   };
 
+  // 3. 全身模式：下半身骨盆、雙腿 (大腿／小腿) 3D 運動學與地面接觸補償
+  let lowerBody = createNeutralLowerBodyKinematics();
+  if (bodyMode === 'full' && poseWorld.length >= 29 && poseNorm.length >= 29) {
+    const hLNorm = poseNorm[screenLeftIdx.h];
+    const hRNorm = poseNorm[screenRightIdx.h];
+    const hLVis = hLNorm?.visibility ?? 0;
+    const hRVis = hRNorm?.visibility ?? 0;
+
+    if (hLVis > 0.32 && hRVis > 0.32) {
+      const hL = toViewer3D(poseWorld[screenLeftIdx.h], isMirror);
+      const hR = toViewer3D(poseWorld[screenRightIdx.h], isMirror);
+      const dH = vSub(hR, hL);
+      const hipSpanX = Math.max(0.1, Math.abs(dH.x));
+
+      const pelvisRoll = clampVal(-Math.atan2(dH.y, hipSpanX) * 0.8, -0.32, 0.32);
+      const pelvisYaw = clampVal(Math.atan2(-dH.z, hipSpanX) * 0.8, -0.55, 0.55);
+
+      const hLScreenX = isMirror ? 1 - hLNorm.x : hLNorm.x;
+      const hRScreenX = isMirror ? 1 - hRNorm.x : hRNorm.x;
+      const hipMidScreenX = (hLScreenX + hRScreenX) * 0.5;
+      const hipOffsetX = clampVal((hipMidScreenX - 0.5) * 1.55, -0.85, 0.85);
+
+      // 以實際軀幹高度推估玩家大腿基準長度，補償正面深蹲或高抬腿時的 2D 透視縮短 (+Z 膝蓋前屈)
+      let nominalThigh = 0.38;
+      if (sLVis > 0.3 && sRVis > 0.3) {
+        const sMid = vScale(
+          vAdd(
+            toViewer3D(poseWorld[screenLeftIdx.s], isMirror),
+            toViewer3D(poseWorld[screenRightIdx.s], isMirror)
+          ),
+          0.5
+        );
+        const hMid = vScale(vAdd(hL, hR), 0.5);
+        const torsoLen = clampVal(vLen(vSub(sMid, hMid)), 0.28, 0.62);
+        nominalThigh = torsoLen * 0.8;
+      }
+
+      const solveSingleLeg = (
+        indices: { h: number; k: number; a: number },
+        vrmSide: 'left' | 'right'
+      ): LegKinematics => {
+        const sgn = vrmSide === 'left' ? 1 : -1;
+        const kVis = poseNorm[indices.k]?.visibility ?? 0;
+        const aVis = poseNorm[indices.a]?.visibility ?? 0;
+
+        if (kVis < 0.28) {
+          return createNeutralLegKinematics(vrmSide);
+        }
+
+        const H = toViewer3D(poseWorld[indices.h], isMirror);
+        const K = toViewer3D(poseWorld[indices.k], isMirror);
+        const rawUpper = vSub(K, H);
+
+        // 防止雙腿站立時因噪訊交叉穿模，同時保留外展（開合跳／側踢）空間
+        if (sgn > 0) {
+          rawUpper.x = clampVal(rawUpper.x, -0.18 * nominalThigh, 0.95 * nominalThigh);
+        } else {
+          rawUpper.x = clampVal(rawUpper.x, -0.95 * nominalThigh, 0.18 * nominalThigh);
+        }
+
+        const planarUpper = Math.hypot(rawUpper.x, rawUpper.y);
+        const foreshortenZ =
+          planarUpper < nominalThigh * 0.92
+            ? Math.sqrt(Math.max(0, nominalThigh * nominalThigh - planarUpper * planarUpper))
+            : 0;
+        rawUpper.z = clampVal(
+          Math.max(rawUpper.z, foreshortenZ * 0.82),
+          -0.25 * nominalThigh,
+          0.95 * nominalThigh
+        );
+
+        const upperDir = vNorm(rawUpper, { x: sgn * 0.05, y: -0.998, z: 0.02 });
+
+        let lowerDir: Point3D;
+        if (aVis > 0.25) {
+          const A = toViewer3D(poseWorld[indices.a], isMirror);
+          const rawLower = vSub(A, K);
+          const lowerLen = Math.max(0.12, vLen(rawLower));
+          // 解剖學防反折保護：膝蓋僅能向後彎曲，不可如鶴腿般向前過度反折
+          const maxForwardZ = (upperDir.z + 0.05) * lowerLen;
+          rawLower.z = clampVal(rawLower.z, -0.92 * lowerLen, Math.max(0.02, maxForwardZ));
+          lowerDir = vNorm(rawLower, { x: sgn * 0.03, y: -0.999, z: -0.02 });
+        } else {
+          // 鏡頭僅拍到膝蓋、腳踝在畫面底緣外時：依大腿屈曲角自動推算自然下垂小腿，讓半遠景深蹲與抬腿依然流暢！
+          lowerDir = vNorm(
+            {
+              x: upperDir.x * 0.38,
+              y: -0.96,
+              z: -Math.max(0, upperDir.z) * 0.42,
+            },
+            { x: sgn * 0.03, y: -0.999, z: -0.02 }
+          );
+        }
+
+        return {
+          tracked: true,
+          upperDir,
+          lowerDir,
+          isPlanted: true,
+        };
+      };
+
+      const leftLeg = solveSingleLeg(screenLeftIdx, 'right');
+      const rightLeg = solveSingleLeg(screenRightIdx, 'left');
+      const anyLegTracked = leftLeg.tracked || rightLeg.tracked;
+
+      const reachL = computeLegReachFraction(leftLeg);
+      const reachR = computeLegReachFraction(rightLeg);
+      const maxReach = Math.max(reachL, reachR);
+      const crouchRatio = anyLegTracked ? clampVal(0.995 - maxReach, 0, 0.5) : 0;
+
+      leftLeg.isPlanted = reachL >= maxReach - 0.085;
+      rightLeg.isPlanted = reachR >= maxReach - 0.085;
+
+      lowerBody = {
+        tracked: anyLegTracked,
+        pelvisRoll,
+        pelvisYaw,
+        hipOffsetX,
+        crouchRatio,
+        jumpOffset: 0,
+        leftLeg,
+        rightLeg,
+      };
+    }
+  }
+
   return {
     torso,
     leftArm: solveSingleSideArm(screenLeftIdx, 'right', leftHand),
     rightArm: solveSingleSideArm(screenRightIdx, 'left', rightHand),
+    lowerBody,
     debugPosePoints,
   };
 }
@@ -489,15 +665,23 @@ export function buildDemoHandKinematics(
   const sgn = vrmSide === 'left' ? 1 : -1;
   const fingers = createNeutralFingerRig();
 
+  const isFullBodyBothArms =
+    pose === 'squat' ||
+    pose === 'high_knee' ||
+    pose === 'jumping_jack' ||
+    pose === 'side_step';
+
   const isActiveRightScreen =
-    vrmSide === 'left' &&
-    (pose === 'peace_sign' ||
-      pose === 'thumbs_up' ||
-      pose === 'ok_sign' ||
-      pose === 'fist_cheer' ||
-      pose === 'wave_hand' ||
-      pose === 'both_hands_up');
-  const isActiveLeftScreen = vrmSide === 'right' && pose === 'both_hands_up';
+    isFullBodyBothArms ||
+    (vrmSide === 'left' &&
+      (pose === 'peace_sign' ||
+        pose === 'thumbs_up' ||
+        pose === 'ok_sign' ||
+        pose === 'fist_cheer' ||
+        pose === 'wave_hand' ||
+        pose === 'both_hands_up'));
+  const isActiveLeftScreen =
+    isFullBodyBothArms || (vrmSide === 'right' && pose === 'both_hands_up');
 
   if (!isActiveRightScreen && !isActiveLeftScreen) {
     return {
@@ -555,6 +739,46 @@ export function buildDemoHandKinematics(
     fingers.ring = { proximal: 0.04, intermediate: 0.05, distal: 0.03, splay: 0.07 };
     fingers.little = { proximal: 0.05, intermediate: 0.06, distal: 0.04, splay: 0.16 };
     fingers.thumb = { opposition: -0.05, lift: 0.22, proximal: 0.05, distal: 0.04 };
+  } else if (pose === 'squat') {
+    // 深蹲時雙手自然向前平舉維持重心平衡，掌心朝下
+    const depth = 0.55 + 0.45 * Math.sin(t * 3.2);
+    upperDir = vNorm({ x: sgn * 0.26, y: -0.35 + depth * 0.38, z: 0.78 });
+    lowerDir = vNorm({ x: sgn * 0.14, y: -0.05 + depth * 0.18, z: 0.96 });
+    fingerDir = vNorm({ x: sgn * 0.06, y: 0.05, z: 0.99 });
+    rawRadial = { x: -sgn, y: 0, z: 0 };
+  } else if (pose === 'high_knee') {
+    // 交替高抬腿時雙臂呈跑步律動擺臂
+    const swing = Math.sin(t * 3.4) * sgn;
+    upperDir = vNorm({ x: sgn * 0.34, y: -0.62 + swing * 0.28, z: 0.22 + swing * 0.42 });
+    lowerDir = vNorm({ x: sgn * 0.16, y: 0.42 + swing * 0.35, z: 0.78 });
+    fingerDir = vNorm({ x: sgn * 0.1, y: 0.55, z: 0.82 });
+    fingers.index = { proximal: 1.15, intermediate: 1.3, distal: 1.0, splay: 0 };
+    fingers.middle = { proximal: 1.2, intermediate: 1.32, distal: 1.0, splay: 0 };
+    fingers.ring = { proximal: 1.22, intermediate: 1.34, distal: 1.0, splay: 0 };
+    fingers.little = { proximal: 1.25, intermediate: 1.36, distal: 1.0, splay: 0 };
+    fingers.thumb = { opposition: 0.65, lift: -0.15, proximal: 0.4, distal: 0.45 };
+  } else if (pose === 'jumping_jack') {
+    // 開合跳：雙臂隨開合節奏由身體兩側大幅度揮至頭頂
+    const phase = 0.5 - 0.5 * Math.cos(t * 5.0);
+    const armElevation = -0.82 + phase * 1.48;
+    upperDir = vNorm({ x: sgn * (0.35 + (1 - Math.abs(phase - 0.5)) * 0.58), y: armElevation, z: 0.18 });
+    lowerDir = vNorm({ x: sgn * (0.28 + (1 - phase) * 0.22), y: armElevation + 0.32, z: 0.24 });
+    fingerDir = vNorm({ x: sgn * 0.22, y: Math.max(0.2, armElevation + 0.42), z: 0.18 });
+    fingers.index = { proximal: 0.03, intermediate: 0.04, distal: 0.03, splay: -0.12 };
+    fingers.middle = { proximal: 0.03, intermediate: 0.04, distal: 0.03, splay: -0.02 };
+    fingers.ring = { proximal: 0.04, intermediate: 0.05, distal: 0.03, splay: 0.06 };
+    fingers.little = { proximal: 0.05, intermediate: 0.06, distal: 0.04, splay: 0.14 };
+  } else if (pose === 'side_step') {
+    // 舞台左右踏步律動
+    const sway = Math.sin(t * 2.6);
+    upperDir = vNorm({ x: sgn * 0.52 + sway * 0.12, y: -0.56, z: 0.34 });
+    lowerDir = vNorm({ x: sgn * 0.22 + sway * 0.28, y: 0.68, z: 0.58 });
+    fingerDir = vNorm({ x: sgn * 0.12 + sway * 0.32, y: 0.88, z: 0.38 });
+    fingers.index = { proximal: 0.03, intermediate: 0.03, distal: 0.02, splay: -0.2 };
+    fingers.middle = { proximal: 0.03, intermediate: 0.03, distal: 0.02, splay: 0.16 };
+    fingers.ring = { proximal: 1.3, intermediate: 1.42, distal: 1.1, splay: 0 };
+    fingers.little = { proximal: 1.32, intermediate: 1.45, distal: 1.1, splay: 0 };
+    fingers.thumb = { opposition: 0.72, lift: -0.2, proximal: 0.45, distal: 0.5 };
   }
 
   const localEx = vScale(fingerDir, sgn);
@@ -576,4 +800,166 @@ export function buildDemoHandKinematics(
       shoulderShrug: clampVal((upperDir.y + 0.35) * 0.18, 0, 0.22),
     },
   };
+}
+
+/**
+ * 為無攝影機「模擬測試模式 (Demo Mode)」合成下半身 3D 雙腿骨骼、深蹲接地與跳躍資料
+ */
+export function buildDemoLowerBodyKinematics(
+  pose: DemoPoseKey,
+  t: number,
+  bodyMode: BodyTrackingMode
+): LowerBodyKinematics {
+  if (bodyMode !== 'full') {
+    return createNeutralLowerBodyKinematics();
+  }
+
+  const base = createNeutralLowerBodyKinematics();
+  base.tracked = true;
+
+  if (pose === 'squat') {
+    const depth = 0.58 + 0.42 * Math.sin(t * 3.2); // 0.16 ~ 1.0
+    const leftLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: -0.18 - depth * 0.12, y: -(1 - depth * 0.56), z: 0.15 + depth * 0.78 }),
+      lowerDir: vNorm({ x: -0.08, y: -(1 - depth * 0.18), z: -0.06 - depth * 0.44 }),
+      isPlanted: true,
+    };
+    const rightLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: 0.18 + depth * 0.12, y: -(1 - depth * 0.56), z: 0.15 + depth * 0.78 }),
+      lowerDir: vNorm({ x: 0.08, y: -(1 - depth * 0.18), z: -0.06 - depth * 0.44 }),
+      isPlanted: true,
+    };
+    const maxReach = Math.max(
+      computeLegReachFraction(leftLeg),
+      computeLegReachFraction(rightLeg)
+    );
+    return {
+      tracked: true,
+      pelvisRoll: 0,
+      pelvisYaw: 0,
+      hipOffsetX: 0,
+      crouchRatio: clampVal(0.995 - maxReach, 0, 0.48),
+      jumpOffset: 0,
+      leftLeg,
+      rightLeg,
+    };
+  }
+
+  if (pose === 'high_knee') {
+    const wave = Math.sin(t * 3.4);
+    const liftRightScreen = Math.max(0, wave); // 畫面右腿 (VRM 'left') 抬起
+    const liftLeftScreen = Math.max(0, -wave); // 畫面左腿 (VRM 'right') 抬起
+
+    const leftLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({
+        x: -0.06 - liftLeftScreen * 0.08,
+        y: -0.99 + liftLeftScreen * 1.12,
+        z: 0.02 + liftLeftScreen * 0.92,
+      }),
+      lowerDir: vNorm({
+        x: -0.04,
+        y: -0.99,
+        z: -0.03 - liftLeftScreen * 0.25,
+      }),
+      isPlanted: liftLeftScreen < 0.18,
+    };
+    const rightLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({
+        x: 0.06 + liftRightScreen * 0.08,
+        y: -0.99 + liftRightScreen * 1.12,
+        z: 0.02 + liftRightScreen * 0.92,
+      }),
+      lowerDir: vNorm({
+        x: 0.04,
+        y: -0.99,
+        z: -0.03 - liftRightScreen * 0.25,
+      }),
+      isPlanted: liftRightScreen < 0.18,
+    };
+    const maxReach = Math.max(
+      computeLegReachFraction(leftLeg),
+      computeLegReachFraction(rightLeg)
+    );
+    return {
+      tracked: true,
+      pelvisRoll: wave * 0.06,
+      pelvisYaw: -wave * 0.08,
+      hipOffsetX: -wave * 0.05,
+      crouchRatio: clampVal(0.995 - maxReach, 0, 0.35),
+      jumpOffset: 0,
+      leftLeg,
+      rightLeg,
+    };
+  }
+
+  if (pose === 'jumping_jack') {
+    const phase = 0.5 - 0.5 * Math.cos(t * 5.0); // 0 併腿 ~ 1 大字開腿
+    const spread = 0.05 + phase * 0.48;
+    const hop = Math.max(0, Math.sin(t * 10.0 - 0.4)) * 0.09;
+    const leftLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: -spread, y: -0.92, z: 0.04 }),
+      lowerDir: vNorm({ x: -spread * 0.88, y: -0.95, z: -0.02 }),
+      isPlanted: hop < 0.03,
+    };
+    const rightLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: spread, y: -0.92, z: 0.04 }),
+      lowerDir: vNorm({ x: spread * 0.88, y: -0.95, z: -0.02 }),
+      isPlanted: hop < 0.03,
+    };
+    const maxReach = Math.max(
+      computeLegReachFraction(leftLeg),
+      computeLegReachFraction(rightLeg)
+    );
+    return {
+      tracked: true,
+      pelvisRoll: 0,
+      pelvisYaw: 0,
+      hipOffsetX: 0,
+      crouchRatio: clampVal(0.995 - maxReach, 0, 0.35),
+      jumpOffset: hop,
+      leftLeg,
+      rightLeg,
+    };
+  }
+
+  if (pose === 'side_step') {
+    const sway = Math.sin(t * 2.6);
+    const bounce = Math.abs(Math.sin(t * 5.2)) * 0.16;
+    const leftLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: -0.1 + sway * 0.08, y: -0.96 + bounce * 0.35, z: 0.06 + bounce * 0.45 }),
+      lowerDir: vNorm({ x: -0.08 + sway * 0.05, y: -0.98, z: -0.04 - bounce * 0.32 }),
+      isPlanted: true,
+    };
+    const rightLeg: LegKinematics = {
+      tracked: true,
+      upperDir: vNorm({ x: 0.1 + sway * 0.08, y: -0.96 + bounce * 0.35, z: 0.06 + bounce * 0.45 }),
+      lowerDir: vNorm({ x: 0.08 + sway * 0.05, y: -0.98, z: -0.04 - bounce * 0.32 }),
+      isPlanted: true,
+    };
+    const maxReach = Math.max(
+      computeLegReachFraction(leftLeg),
+      computeLegReachFraction(rightLeg)
+    );
+    return {
+      tracked: true,
+      pelvisRoll: sway * 0.08,
+      pelvisYaw: sway * 0.12,
+      hipOffsetX: sway * 0.44,
+      crouchRatio: clampVal(0.995 - maxReach, 0, 0.35),
+      jumpOffset: 0,
+      leftLeg,
+      rightLeg,
+    };
+  }
+
+  // 全身模式一般待機或做上半身手勢時，保持雙腳自然踩穩並帶極輕微重心呼吸
+  base.hipOffsetX = Math.sin(t * 0.9) * 0.025;
+  return base;
 }

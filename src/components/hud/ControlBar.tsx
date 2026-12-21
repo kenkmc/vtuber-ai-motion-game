@@ -9,18 +9,43 @@ import {
   EyeOff,
   FlipHorizontal2,
   Gamepad2,
+  PersonStanding,
   RotateCcw,
   Sliders,
   Sparkles,
   Upload,
+  User,
   Video,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { AppMode, CameraStatus, CampusSceneId, DemoPoseKey } from '@/types/tracking';
+import {
+  AppMode,
+  BodyTrackingMode,
+  CameraStatus,
+  CampusSceneId,
+  DemoPoseKey,
+} from '@/types/tracking';
 import type { PresetAvatarOption } from '@/components/VTuberGameApp';
 
-const DEMO_POSE_BUTTONS: { key: DemoPoseKey; label: string; emoji: string }[] = [
+const FULL_BODY_DEMO_BUTTONS: {
+  key: DemoPoseKey;
+  label: string;
+  emoji: string;
+  fullOnly?: boolean;
+}[] = [
+  { key: 'squat', label: '深蹲', emoji: '🏋️', fullOnly: true },
+  { key: 'high_knee', label: '高抬腿', emoji: '🦵', fullOnly: true },
+  { key: 'jumping_jack', label: '開合跳', emoji: '⭐', fullOnly: true },
+  { key: 'side_step', label: '踏步律動', emoji: '💃', fullOnly: true },
+];
+
+const DEMO_POSE_BUTTONS: {
+  key: DemoPoseKey;
+  label: string;
+  emoji: string;
+  fullOnly?: boolean;
+}[] = [
   { key: 'idle', label: '待機', emoji: '😌' },
   { key: 'peace_sign', label: '比V', emoji: '✌️' },
   { key: 'thumbs_up', label: '比讚', emoji: '👍' },
@@ -46,6 +71,7 @@ const CAMPUS_SCENES: { id: CampusSceneId; label: string }[] = [
 
 interface ControlBarProps {
   mode: AppMode;
+  bodyMode: BodyTrackingMode;
   status: CameraStatus;
   sceneId: CampusSceneId;
   mirror: boolean;
@@ -59,6 +85,7 @@ interface ControlBarProps {
   hasCustomVrm: boolean;
   demoPose: DemoPoseKey;
   onChangeMode: (mode: AppMode) => void;
+  onChangeBodyMode: (bodyMode: BodyTrackingMode) => void;
   onChangeScene: (scene: CampusSceneId) => void;
   onStartCamera: () => void;
   onStopCamera: () => void;
@@ -77,6 +104,7 @@ interface ControlBarProps {
 
 export default function ControlBar({
   mode,
+  bodyMode,
   status,
   sceneId,
   mirror,
@@ -90,6 +118,7 @@ export default function ControlBar({
   hasCustomVrm,
   demoPose,
   onChangeMode,
+  onChangeBodyMode,
   onChangeScene,
   onStartCamera,
   onStopCamera,
@@ -117,14 +146,17 @@ export default function ControlBar({
 
   return (
     <div className="w-full space-y-1.5 select-none shrink-0">
-      {/* 模擬測試模式專屬：單行橫向捲動快捷列（不折行佔高！） */}
+      {/* 模擬測試模式專屬：單行橫向捲動快捷列（全身模式額外提供深蹲／高抬腿／開合跳／踏步預覽！） */}
       {status === 'demo' && (
         <div className="w-full px-3 py-1.5 rounded-xl bg-slate-950/85 border border-amber-400/30 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <span className="text-[11px] font-bold text-amber-200 shrink-0 flex items-center gap-1">
             <Sparkles className="w-3 h-3 text-amber-300" />
             動作預覽：
           </span>
-          {DEMO_POSE_BUTTONS.map((btn) => {
+          {(bodyMode === 'full'
+            ? [DEMO_POSE_BUTTONS[0], ...FULL_BODY_DEMO_BUTTONS, ...DEMO_POSE_BUTTONS.slice(1)]
+            : DEMO_POSE_BUTTONS
+          ).map((btn) => {
             const active = demoPose === btn.key;
             return (
               <button
@@ -134,6 +166,8 @@ export default function ControlBar({
                 className={`shrink-0 px-2 py-0.5 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 ${
                   active
                     ? 'bg-amber-400 text-slate-950 shadow'
+                    : btn.fullOnly
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 hover:bg-emerald-500/30'
                     : 'bg-white/10 text-slate-200 hover:bg-white/20'
                 }`}
               >
@@ -147,31 +181,67 @@ export default function ControlBar({
 
       {/* 底部獨立單行控制台（位於 3D 畫布下方，完全不遮擋舞台畫面） */}
       <div className="w-full px-3 py-1.5 rounded-2xl bg-slate-950/90 border border-white/15 shadow-lg flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex items-center p-0.5 rounded-xl bg-slate-900 border border-white/10">
-          <button
-            type="button"
-            onClick={() => onChangeMode('freecam')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-              mode === 'freecam'
-                ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center p-0.5 rounded-xl bg-slate-900 border border-white/10">
+            <button
+              type="button"
+              onClick={() => onChangeMode('freecam')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                mode === 'freecam'
+                  ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              自由展示
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMode('game')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                mode === 'game'
+                  ? 'bg-gradient-to-r from-red-600 via-rose-500 to-amber-500 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Gamepad2 className="w-3.5 h-3.5" />
+              校園挑戰
+            </button>
+          </div>
+
+          {/* 半身特寫 / 全身舞台 一鍵切換 */}
+          <div
+            className="flex items-center p-0.5 rounded-xl bg-slate-900 border border-emerald-400/25"
+            role="group"
+            aria-label="半身與全身動捕模式切換"
           >
-            <Video className="w-3.5 h-3.5" />
-            自由展示
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode('game')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-              mode === 'game'
-                ? 'bg-gradient-to-r from-red-600 via-rose-500 to-amber-500 text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Gamepad2 className="w-3.5 h-3.5" />
-            校園挑戰
-          </button>
+            <button
+              type="button"
+              onClick={() => onChangeBodyMode('half')}
+              title="半身特寫模式：適合桌前／筆電近距離捕捉表情、雙臂與五指手勢，下半身維持穩定站姿"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                bodyMode === 'half'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              半身
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeBodyMode('full')}
+              title="全身舞台模式：自動拉遠 3D 鏡頭並啟動髖、膝、踝與跳躍追蹤（建議退後約 1.8~2.5 公尺讓全身入鏡）"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                bodyMode === 'full'
+                  ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <PersonStanding className="w-3.5 h-3.5" />
+              全身
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

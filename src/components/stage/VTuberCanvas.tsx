@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Sparkles as DreiSparkles } from '@react-three/drei';
 import * as THREE from 'three';
-import { CampusSceneId, TrackingFrame } from '@/types/tracking';
+import { BodyTrackingMode, CampusSceneId, TrackingFrame } from '@/types/tracking';
 import { BlackboardContent } from '@/types/ai';
+import { damp } from '@/lib/motionFilter';
 import ProceduralAvatar from './ProceduralAvatar';
 import VRMAvatar from './VRMAvatar';
 
@@ -434,11 +435,64 @@ function CampusStageBackdrop({
   );
 }
 
+type OrbitControlsHandle = React.ComponentRef<typeof OrbitControls>;
+
+/**
+ * 切換「半身特寫」與「全身舞台」時平滑推進／拉遠 3D 攝影機，完成過渡後保留滑鼠自由旋轉與縮放控制權
+ */
+function CameraModeRig({
+  bodyMode,
+  controlsRef,
+}: {
+  bodyMode: BodyTrackingMode;
+  controlsRef: React.RefObject<OrbitControlsHandle | null>;
+}) {
+  const transitionRemainRef = useRef<number>(0);
+  const prevModeRef = useRef<BodyTrackingMode>(bodyMode);
+
+  useEffect(() => {
+    if (prevModeRef.current !== bodyMode) {
+      prevModeRef.current = bodyMode;
+      transitionRemainRef.current = 1.15;
+    }
+  }, [bodyMode]);
+
+  useFrame(({ camera }, delta) => {
+    if (transitionRemainRef.current <= 0) return;
+    const dt = Math.min(delta, 0.05);
+    transitionRemainRef.current = Math.max(0, transitionRemainRef.current - dt);
+
+    const goalCam =
+      bodyMode === 'full'
+        ? { x: 0, y: -0.16, z: 3.05 }
+        : { x: 0, y: 0.14, z: 1.9 };
+    const goalTarget =
+      bodyMode === 'full'
+        ? { x: 0, y: -0.24, z: 0 }
+        : { x: 0, y: 0.12, z: 0 };
+
+    camera.position.x = damp(camera.position.x, goalCam.x, 7.5, dt);
+    camera.position.y = damp(camera.position.y, goalCam.y, 7.5, dt);
+    camera.position.z = damp(camera.position.z, goalCam.z, 7.5, dt);
+
+    const ctrl = controlsRef.current;
+    if (ctrl) {
+      ctrl.target.x = damp(ctrl.target.x, goalTarget.x, 7.5, dt);
+      ctrl.target.y = damp(ctrl.target.y, goalTarget.y, 7.5, dt);
+      ctrl.target.z = damp(ctrl.target.z, goalTarget.z, 7.5, dt);
+      ctrl.update();
+    }
+  });
+
+  return null;
+}
+
 interface VTuberCanvasProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
   vrmUrl: string | null;
   sceneId: CampusSceneId;
+  bodyMode?: BodyTrackingMode;
   blackboard?: BlackboardContent;
   combo: number;
   hype: number;
@@ -452,6 +506,7 @@ export default function VTuberCanvas({
   aiSpeechRef,
   vrmUrl,
   sceneId,
+  bodyMode = 'half',
   blackboard,
   combo,
   hype,
@@ -460,6 +515,7 @@ export default function VTuberCanvas({
   onVrmError,
 }: VTuberCanvasProps) {
   const isDaylight = sceneId === 'classroom' || sceneId === 'auditorium';
+  const controlsRef = useRef<OrbitControlsHandle | null>(null);
 
   return (
     <div className="w-full h-full relative">
@@ -512,6 +568,7 @@ export default function VTuberCanvas({
             url={vrmUrl}
             trackingRef={trackingRef}
             aiSpeechRef={aiSpeechRef}
+            bodyMode={bodyMode}
             combo={combo}
             onLoaded={onVrmLoaded}
             onError={onVrmError}
@@ -520,16 +577,20 @@ export default function VTuberCanvas({
           <ProceduralAvatar
             trackingRef={trackingRef}
             aiSpeechRef={aiSpeechRef}
+            bodyMode={bodyMode}
             combo={combo}
           />
         )}
 
+        <CameraModeRig bodyMode={bodyMode} controlsRef={controlsRef} />
+
         <OrbitControls
+          ref={controlsRef}
           enablePan={true}
           minDistance={0.85}
-          maxDistance={4.2}
-          minPolarAngle={Math.PI * 0.28}
-          maxPolarAngle={Math.PI * 0.68}
+          maxDistance={5.2}
+          minPolarAngle={Math.PI * 0.25}
+          maxPolarAngle={Math.PI * 0.72}
           minAzimuthAngle={-Math.PI * 0.45}
           maxAzimuthAngle={Math.PI * 0.45}
           target={[0, 0.12, 0]}

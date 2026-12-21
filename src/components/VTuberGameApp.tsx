@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { AppMode, CampusSceneId } from '@/types/tracking';
+import { AppMode, BodyTrackingMode, CampusSceneId } from '@/types/tracking';
 import {
   BlackboardContent,
   CampusChatReply,
@@ -76,6 +76,7 @@ const DEFAULT_AVATAR_NAME = 'JCMKEC 女同學 (運動服)';
 
 export default function VTuberGameApp() {
   const [mode, setMode] = useState<AppMode>('freecam');
+  const [bodyMode, setBodyMode] = useState<BodyTrackingMode>('half');
   const [cleanHud, setCleanHud] = useState<boolean>(false);
   const [sceneId, setSceneId] = useState<CampusSceneId>('classroom');
   const [mirror, setMirror] = useState<boolean>(true);
@@ -126,6 +127,7 @@ export default function VTuberGameApp() {
     hasFace,
     hasPose,
     hasHands,
+    hasLowerBody,
     gestureBadge,
     demoPose,
     devices,
@@ -135,7 +137,7 @@ export default function VTuberGameApp() {
     switchCameraDevice,
     stopCamera,
     startDemoMode,
-  } = useMotionTracking({ mirror, sensitivity });
+  } = useMotionTracking({ mirror, sensitivity, bodyMode });
 
   const didInitRef = useRef<boolean>(false);
 
@@ -151,7 +153,7 @@ export default function VTuberGameApp() {
     stats,
     startGame,
     skipChallenge,
-  } = useGameEngine({ mode, trackingRef, sensitivity });
+  } = useGameEngine({ mode, bodyMode, trackingRef, sensitivity });
 
   const {
     isRecording,
@@ -422,6 +424,17 @@ export default function VTuberGameApp() {
     };
   }, [vrmUrl]);
 
+  const handleChangeBodyMode = useCallback((nextMode: BodyTrackingMode) => {
+    setBodyMode(nextMode);
+    if (nextMode === 'full') {
+      setVrmNotice(
+        '🏃 已切換至「全身模式」：3D 鏡頭已拉遠，請退後約 1.8~2.5 公尺讓全身入鏡，即可同步深蹲、抬腿、開合跳與走位！'
+      );
+    } else {
+      setVrmNotice('🧍 已切換至「半身特寫模式」：適合桌前近距離捕捉表情、雙臂與五指手勢！');
+    }
+  }, []);
+
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
@@ -640,6 +653,7 @@ export default function VTuberGameApp() {
             aiSpeechRef={aiSpeechRef}
             vrmUrl={vrmUrl}
             sceneId={sceneId}
+            bodyMode={bodyMode}
             blackboard={blackboardContent}
             combo={stats.combo}
             hype={stats.hype}
@@ -660,6 +674,7 @@ export default function VTuberGameApp() {
               videoRef={videoRef}
               trackingRef={trackingRef}
               status={status}
+              bodyMode={bodyMode}
               errorMessage={errorMessage}
               mirror={mirror}
               showSkeleton={showSkeleton}
@@ -668,6 +683,7 @@ export default function VTuberGameApp() {
               hasFace={hasFace}
               hasPose={hasPose}
               hasHands={hasHands}
+              hasLowerBody={hasLowerBody}
               gestureBadge={gestureBadge}
               devices={devices}
               selectedDeviceId={selectedDeviceId}
@@ -831,6 +847,7 @@ export default function VTuberGameApp() {
       {!cleanHud && (
         <ControlBar
           mode={mode}
+          bodyMode={bodyMode}
           status={status}
           sceneId={sceneId}
           mirror={mirror}
@@ -844,6 +861,7 @@ export default function VTuberGameApp() {
           hasCustomVrm={isCustomUserVrm}
           demoPose={demoPose}
           onChangeMode={setMode}
+          onChangeBodyMode={handleChangeBodyMode}
           onChangeScene={setSceneId}
           onStartCamera={() => startCamera()}
           onStopCamera={stopCamera}
