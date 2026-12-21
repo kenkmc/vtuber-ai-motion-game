@@ -464,10 +464,14 @@ export default function VTuberCanvas({
   return (
     <div className="w-full h-full relative">
       <Canvas
-        shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         camera={{ position: [0, 0.14, 1.9], fov: 38 }}
-        gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
+        gl={{
+          antialias: true,
+          alpha: true,
+          preserveDrawingBuffer: true,
+          powerPreference: 'high-performance',
+        }}
         onCreated={({ gl }) => {
           gl.domElement.dataset.vtuberCanvas = 'true';
         }}
@@ -478,7 +482,6 @@ export default function VTuberCanvas({
           position={[1.6, 2.4, 2.6]}
           intensity={isDaylight ? 1.35 : 1.3}
           color={isDaylight ? '#fffbeb' : '#fff7ed'}
-          castShadow
         />
         <pointLight
           position={[-1.8, 1.2, 0.4]}

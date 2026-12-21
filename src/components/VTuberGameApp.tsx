@@ -128,11 +128,16 @@ export default function VTuberGameApp() {
     hasHands,
     gestureBadge,
     demoPose,
+    devices,
+    selectedDeviceId,
     setDemoPose,
     startCamera,
+    switchCameraDevice,
     stopCamera,
     startDemoMode,
   } = useMotionTracking({ mirror, sensitivity });
+
+  const didInitRef = useRef<boolean>(false);
 
   const {
     gamePhase,
@@ -404,6 +409,8 @@ export default function VTuberGameApp() {
   }, [recorderError, clearRecorderError]);
 
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     startDemoMode();
   }, [startDemoMode]);
 
@@ -644,7 +651,11 @@ export default function VTuberGameApp() {
 
         {/* 頂部邊緣極簡列：左上角鏡頭膠囊 + (選用) 單行提詞機 + 右上角挑戰或 AI 搶答小卡 */}
         <div className="relative z-10 p-2.5 flex items-start justify-between gap-2 pointer-events-none">
-          <div className={`pointer-events-auto ${cleanHud ? 'opacity-0 pointer-events-none' : ''}`}>
+          <div
+            className={`pointer-events-auto ${
+              cleanHud ? 'opacity-[0.02] pointer-events-none' : ''
+            }`}
+          >
             <CameraPreview
               videoRef={videoRef}
               trackingRef={trackingRef}
@@ -658,7 +669,10 @@ export default function VTuberGameApp() {
               hasPose={hasPose}
               hasHands={hasHands}
               gestureBadge={gestureBadge}
-              onStartCamera={startCamera}
+              devices={devices}
+              selectedDeviceId={selectedDeviceId}
+              onStartCamera={() => startCamera()}
+              onSwitchDevice={switchCameraDevice}
               onStartDemo={startDemoMode}
               onToggleSkeleton={() => setShowSkeleton((s) => !s)}
             />
@@ -831,7 +845,7 @@ export default function VTuberGameApp() {
           demoPose={demoPose}
           onChangeMode={setMode}
           onChangeScene={setSceneId}
-          onStartCamera={startCamera}
+          onStartCamera={() => startCamera()}
           onStopCamera={stopCamera}
           onStartDemo={startDemoMode}
           onSetDemoPose={setDemoPose}

@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Eye, EyeOff, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  RefreshCw,
+} from 'lucide-react';
 import { CameraStatus, TrackingFrame } from '@/types/tracking';
+import { VideoDeviceOption } from '@/hooks/useMotionTracking';
 
 const HAND_CONNECTIONS: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -34,7 +43,10 @@ interface CameraPreviewProps {
   hasPose?: boolean;
   hasHands?: boolean;
   gestureBadge: string | null;
+  devices?: VideoDeviceOption[];
+  selectedDeviceId?: string;
   onStartCamera: () => void;
+  onSwitchDevice?: (deviceId: string) => void;
   onStartDemo: () => void;
   onToggleSkeleton: () => void;
 }
@@ -52,17 +64,20 @@ export default function CameraPreview({
   hasPose = false,
   hasHands = false,
   gestureBadge,
+  devices = [],
+  selectedDeviceId = '',
   onStartCamera,
+  onSwitchDevice,
   onStartDemo,
   onToggleSkeleton,
 }: CameraPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  // 預設在未開啟真實鏡頭（如模擬模式／待機）時自動收合為極簡膠囊，不遮擋黑板與角色視野！
   const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(null);
 
-  // 當切換至真實鏡頭串流時預設展開小預覽窗，其他狀態預設收合避免黑框擋畫面
   const isCollapsed =
-    manualCollapsed !== null ? manualCollapsed : status !== 'streaming' && status !== 'denied' && status !== 'error';
+    manualCollapsed !== null
+      ? manualCollapsed
+      : status !== 'streaming' && status !== 'denied' && status !== 'error';
 
   useEffect(() => {
     if (status === 'streaming') {
@@ -84,7 +99,7 @@ export default function CameraPreview({
           const h = canvas.height;
           ctx.clearRect(0, 0, w, h);
 
-          if (showSkeleton && status === 'streaming') {
+          if (showSkeleton && status === 'streaming' && !isCollapsed) {
             const frame = trackingRef.current;
 
             if (frame.debugPosePoints && frame.debugPosePoints.length >= 6) {
@@ -146,17 +161,16 @@ export default function CameraPreview({
 
     rafId = requestAnimationFrame(drawOverlay);
     return () => cancelAnimationFrame(rafId);
-  }, [showSkeleton, status, trackingRef]);
+  }, [isCollapsed, showSkeleton, status, trackingRef]);
 
   return (
     <div className="relative z-20 select-none">
-      {/* 注意：即使收合，video 元素仍須保留於 DOM (設為 sr-only 隱藏) 供 MediaPipe 持續讀取影格！ */}
       <div
-        className={`rounded-2xl bg-slate-950/65 backdrop-blur-md border border-white/15 shadow-lg overflow-hidden transition-all ${
-          isCollapsed ? 'w-auto max-w-xs' : 'w-40 sm:w-44'
+        className={`rounded-2xl bg-slate-950/70 backdrop-blur-md border border-white/15 shadow-lg overflow-hidden transition-all ${
+          isCollapsed ? 'w-auto max-w-xs' : 'w-44 sm:w-48'
         }`}
       >
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+        <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold">
             <span
               className={`inline-block w-2 h-2 rounded-full shrink-0 ${
@@ -189,28 +203,40 @@ export default function CameraPreview({
               </span>
             )}
 
-            {status !== 'streaming' && status !== 'loading_model' && status !== 'requesting_camera' && (
-              <button
-                type="button"
-                onClick={onStartCamera}
-                className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/40 flex items-center gap-1 transition"
-              >
-                <Camera className="w-3 h-3" />
-                開鏡頭
-              </button>
-            )}
+            {status !== 'streaming' &&
+              status !== 'loading_model' &&
+              status !== 'requesting_camera' && (
+                <button
+                  type="button"
+                  onClick={() => onStartCamera()}
+                  className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/40 flex items-center gap-1 transition"
+                >
+                  <Camera className="w-3 h-3" />
+                  開鏡頭
+                </button>
+              )}
 
             {status === 'streaming' && (
-              <button
-                type="button"
-                onClick={onToggleSkeleton}
-                title={showSkeleton ? '隱藏骨架線' : '顯示骨架線'}
-                className={`p-0.5 rounded transition ${
-                  showSkeleton ? 'text-amber-300' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {showSkeleton ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartCamera()}
+                  title="重新整理鏡頭串流"
+                  className="p-0.5 rounded text-slate-300 hover:text-emerald-300 transition"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleSkeleton}
+                  title={showSkeleton ? '隱藏骨架線' : '顯示骨架線'}
+                  className={`p-0.5 rounded transition ${
+                    showSkeleton ? 'text-amber-300' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {showSkeleton ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                </button>
+              </>
             )}
 
             <button
@@ -228,18 +254,35 @@ export default function CameraPreview({
           </div>
         </div>
 
-        {/* 即時手勢小標籤 */}
+        {/* 若電腦有多個鏡頭（例如同時裝有 OBS 虛擬鏡頭與實體鏡頭），提供一鍵切換避免選到黑畫面的虛擬鏡頭 */}
+        {status === 'streaming' && !isCollapsed && devices.length > 1 && onSwitchDevice && (
+          <div className="px-2 py-1 bg-slate-900/90 border-t border-white/10">
+            <select
+              aria-label="切換攝影機裝置"
+              value={selectedDeviceId}
+              onChange={(e) => onSwitchDevice(e.target.value)}
+              className="w-full px-1.5 py-0.5 rounded bg-slate-950 text-[10px] text-sky-200 border border-white/15 focus:outline-none truncate"
+            >
+              {devices.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  📷 {d.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {gestureBadge && (
           <div className="px-2.5 py-0.5 bg-amber-500/20 border-t border-amber-400/25 text-[10px] font-bold text-amber-200 truncate">
             {gestureBadge}
           </div>
         )}
 
-        {/* 精巧角落子母畫面 (僅展開時顯示 w-40/w-44，收合時以 w-px h-px 保持串流不佔空間) */}
+        {/* 注意：絕對不可將串流中的 <video> 設為 opacity-0 或 1x1 像素，否則 Chrome 硬體解碼器會判定畫面被遮蔽而自動凍結黑畫面！ */}
         <div
           className={
             isCollapsed
-              ? 'w-px h-px opacity-0 pointer-events-none overflow-hidden absolute'
+              ? 'fixed top-0 left-0 w-32 h-24 opacity-[0.02] pointer-events-none -z-10 overflow-hidden'
               : 'relative aspect-[4/3] bg-slate-900/90 border-t border-white/10'
           }
         >
@@ -249,7 +292,9 @@ export default function CameraPreview({
             muted
             autoPlay
             className={`w-full h-full object-cover ${
-              status === 'streaming' ? 'opacity-90' : 'opacity-0'
+              status === 'streaming' || status === 'requesting_camera'
+                ? 'opacity-95'
+                : 'opacity-[0.02]'
             } ${mirror ? '-scale-x-100' : ''}`}
           />
 
@@ -260,7 +305,7 @@ export default function CameraPreview({
             className="absolute inset-0 w-full h-full pointer-events-none"
           />
 
-          {status === 'streaming' && (
+          {status === 'streaming' && !isCollapsed && (
             <div className="absolute bottom-1 left-1 flex flex-wrap items-center gap-0.5">
               <span
                 className={`px-1 py-0.2 rounded text-[9px] font-semibold backdrop-blur-sm ${
@@ -291,7 +336,7 @@ export default function CameraPreview({
               <div className="flex gap-1">
                 <button
                   type="button"
-                  onClick={onStartCamera}
+                  onClick={() => onStartCamera()}
                   className="px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/25 text-cyan-200"
                 >
                   重試
