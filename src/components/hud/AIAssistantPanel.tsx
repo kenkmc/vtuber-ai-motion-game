@@ -25,15 +25,11 @@ import {
 } from '@/types/ai';
 
 const STORAGE_KEY_API = 'jcmkec_openrouter_api_key_v1';
-const STORAGE_KEY_MODEL = 'jcmkec_openrouter_free_model_v1';
+const STORAGE_KEY_MODEL = 'jcmkec_openrouter_free_model_v2';
 
+// 只保留官方自動免費路由作為初始值，其餘一律從 OpenRouter 即時清單載入（避免舊模型下架後失效）
 const FALLBACK_MODELS: OpenRouterModelOption[] = [
-  { id: 'openrouter/free', label: '⚡ OpenRouter 自動最佳免費模型 (openrouter/free)' },
-  { id: 'google/gemma-3-27b-it:free', label: '🌟 Google Gemma 3 27B (:free)' },
-  { id: 'meta-llama/llama-3.3-70b-instruct:free', label: '🦙 Meta Llama 3.3 70B (:free)' },
-  { id: 'deepseek/deepseek-chat-v3-0324:free', label: '🐳 DeepSeek V3 Chat (:free)' },
-  { id: 'qwen/qwen-2.5-72b-instruct:free', label: '📘 Qwen 2.5 72B Instruct (:free)' },
-  { id: 'mistralai/mistral-small-3.1-24b-instruct:free', label: '🌬️ Mistral Small 3.1 24B (:free)' },
+  { id: 'openrouter/free', label: '⚡ 自動挑選可用免費模型 (openrouter/free，推薦)' },
 ];
 
 const QUIZ_PRESETS = ['🔬 初中趣味科學', '🔤 實用英文單字', '🌏 世界地理常識', '🧮 趣味數學心算', '🏫 校園禮儀與生活'];
@@ -86,7 +82,7 @@ export default function AIAssistantPanel({
     setApiKey(savedKey);
     setSelectedModel(savedModel);
 
-    fetch('/api/ai')
+    fetch('/api/ai?live=1')
       .then((r) => r.json())
       .then((d: { hasServerKey?: boolean; models?: OpenRouterModelOption[] }) => {
         const srv = Boolean(d?.hasServerKey);
@@ -96,6 +92,11 @@ export default function AIAssistantPanel({
         }
         if (d?.models && d.models.length > 0) {
           setModels(d.models);
+          // 若之前儲存的模型已不在免費清單中，自動切回官方自動免費路由
+          if (!d.models.some((m) => m.id === savedModel)) {
+            setSelectedModel('openrouter/free');
+            window.localStorage.setItem(STORAGE_KEY_MODEL, 'openrouter/free');
+          }
         }
       })
       .catch(() => {});
@@ -119,6 +120,10 @@ export default function AIAssistantPanel({
       const d = (await res.json()) as { models?: OpenRouterModelOption[] };
       if (d?.models && d.models.length > 0) {
         setModels(d.models);
+        if (!d.models.some((m) => m.id === selectedModel)) {
+          setSelectedModel('openrouter/free');
+          window.localStorage.setItem(STORAGE_KEY_MODEL, 'openrouter/free');
+        }
       }
     } catch {
       // ignore
@@ -376,6 +381,18 @@ export default function AIAssistantPanel({
                   </option>
                 ))}
               </select>
+              <p className="text-[10px] text-slate-400 leading-snug pt-0.5">
+                💡 若首次使用 OpenRouter 免費模型被拒，請至{' '}
+                <a
+                  href="https://openrouter.ai/settings/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-300 underline"
+                >
+                  OpenRouter 隱私設定
+                </a>{' '}
+                開啟「Enable free endpoints...」開關即可免費呼叫。
+              </p>
             </div>
           </div>
         )}
@@ -421,8 +438,22 @@ export default function AIAssistantPanel({
         </div>
 
         {errorMsg && (
-          <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-200 leading-relaxed">
-            {errorMsg}
+          <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-200 leading-relaxed break-words">
+            {errorMsg.split(/(https?:\/\/[^\s，。]+)/g).map((part, i) =>
+              /^https?:\/\//.test(part) ? (
+                <a
+                  key={i}
+                  href={part}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline text-amber-200 font-semibold"
+                >
+                  {part}
+                </a>
+              ) : (
+                <span key={i}>{part}</span>
+              )
+            )}
           </div>
         )}
 
