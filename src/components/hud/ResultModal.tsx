@@ -1,11 +1,24 @@
 'use client';
 
-import React from 'react';
-import { Award, Flame, RotateCcw, Sparkles, Star, Trophy, Users, Video } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Award,
+  CheckCircle2,
+  Flame,
+  Medal,
+  RotateCcw,
+  Sparkles,
+  Star,
+  Trophy,
+  Users,
+  Video,
+} from 'lucide-react';
 import { GameStats } from '@/types/tracking';
 
 interface ResultModalProps {
   stats: GameStats;
+  onSubmitLeaderboard?: (playerName: string) => number;
+  onOpenLeaderboard?: () => void;
   onPlayAgain: () => void;
   onBackToFreeCam: () => void;
 }
@@ -45,10 +58,21 @@ function getCampusRank(score: number) {
 
 export default function ResultModal({
   stats,
+  onSubmitLeaderboard,
+  onOpenLeaderboard,
   onPlayAgain,
   onBackToFreeCam,
 }: ResultModalProps) {
   const rank = getCampusRank(stats.score);
+  const [playerName, setPlayerName] = useState<string>('');
+  const [submittedRank, setSubmittedRank] = useState<number | null>(null);
+
+  const handleSaveRank = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitLeaderboard || submittedRank !== null) return;
+    const r = onSubmitLeaderboard(playerName.trim() || 'JCMKEC 挑戰同學');
+    setSubmittedRank(r);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
@@ -126,6 +150,49 @@ export default function ResultModal({
             </span>
           </div>
         </div>
+
+        {/* 登錄今日校內 Top 10 榮譽榜 */}
+        {onSubmitLeaderboard && (
+          <div className="mb-4 p-3 rounded-2xl bg-slate-950/70 border border-amber-400/30 text-left">
+            {submittedRank === null ? (
+              <form onSubmit={handleSaveRank} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  placeholder="輸入班級與姓名登錄榮譽榜（例：1A 陳同學）"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow transition"
+                >
+                  <Medal className="w-3.5 h-3.5" />
+                  登錄榮譽榜
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="flex items-center gap-1.5 font-bold text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  {submittedRank > 0
+                    ? `恭喜登錄今日校內榮譽榜第 #${submittedRank} 名！`
+                    : '已記錄本場挑戰成績！'}
+                </span>
+                {onOpenLeaderboard && (
+                  <button
+                    type="button"
+                    onClick={onOpenLeaderboard}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-bold transition"
+                  >
+                    查看榜單
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center gap-2.5">
           <button

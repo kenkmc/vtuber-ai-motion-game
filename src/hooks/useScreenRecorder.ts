@@ -1,8 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PhotoFrameStyle, VoiceEffectId } from '@/types/tracking';
+import { buildVoiceEffectGraph } from '@/hooks/useVoiceProcessor';
 
 export type CaptureSource = 'stage' | 'screen';
+
+export const PHOTO_FRAME_OPTIONS: { id: PhotoFrameStyle; label: string }[] = [
+  { id: 'classic', label: '📺 實況廣播框' },
+  { id: 'polaroid', label: '📸 開放日拍立得' },
+  { id: 'certificate', label: '🏅 榮譽證書相框' },
+];
 
 export interface CapturedMedia {
   id: string;
@@ -21,6 +29,8 @@ interface OverlayInfo {
   combo: number;
   cheerStars: number;
   mode: 'freecam' | 'game';
+  isGreenScreen?: boolean;
+  voiceEffect?: VoiceEffectId;
 }
 
 const MAX_RECORD_DURATION_SEC = 60;
@@ -72,15 +82,99 @@ function renderStageCompositeFrame(
   width: number,
   height: number,
   overlay: OverlayInfo,
+  frameStyle: PhotoFrameStyle,
   isPhoto: boolean
 ) {
-  // 1. 底色漸層（確保半透明舞台背景也不會變黑底）
-  const bg = ctx.createLinearGradient(0, 0, 0, height);
-  bg.addColorStop(0, '#1e1b4b');
-  bg.addColorStop(0.5, '#1f2937');
-  bg.addColorStop(1, '#0f172a');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
+  // 1. 底色（OBS 綠幕模式維持純淨 #00b140 方便後製去背，一般模式為深邃漸層）
+  if (overlay.isGreenScreen) {
+    ctx.fillStyle = '#00b140';
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, '#1e1b4b');
+    bg.addColorStop(0.5, '#1f2937');
+    bg.addColorStop(1, '#0f172a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const nowStr = new Date().toLocaleString('zh-HK', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  // 拍立得相框模式 (polaroid)
+  if (frameStyle === 'polaroid' && !overlay.isGreenScreen) {
+    ctx.fillStyle = '#fdfbf7';
+    ctx.fillRect(0, 0, width, height);
+
+    const padSide = 34;
+    const padTop = 30;
+    const padBottom = 104;
+    const innerW = width - padSide * 2;
+    const innerH = height - padTop - padBottom;
+
+    ctx.save();
+    drawRoundedRect(ctx, padSide, padTop, innerW, innerH, 14);
+    ctx.clip();
+
+    const innerBg = ctx.createLinearGradient(0, padTop, 0, padTop + innerH);
+    innerBg.addColorStop(0, '#1e1b4b');
+    innerBg.addColorStop(1, '#0f172a');
+    ctx.fillStyle = innerBg;
+    ctx.fillRect(padSide, padTop, innerW, innerH);
+
+    const sw = Math.max(1, sourceCanvas.width);
+    const sh = Math.max(1, sourceCanvas.height);
+    const scale = Math.max(innerW / sw, innerH / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    ctx.drawImage(
+      sourceCanvas,
+      padSide + (innerW - dw) * 0.5,
+      padTop + (innerH - dh) * 0.5,
+      dw,
+      dh
+    );
+    ctx.restore();
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2;
+    drawRoundedRect(ctx, padSide, padTop, innerW, innerH, 14);
+    ctx.stroke();
+
+    // 拍立得底部紀念手寫風標題與印章
+    ctx.save();
+    ctx.fillStyle = '#991b1b';
+    ctx.font = 'bold 28px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('★ JCMKEC 校園開放日 · AI VTuber 紀念拍立得 ★', 42, height - 62);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 17px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(`演出角色：${overlay.avatarName}   |   拍攝時間：${nowStr}`, 44, height - 28);
+
+    if (overlay.score > 0 || overlay.mode === 'game') {
+      drawRoundedRect(ctx, width - 310, height - 82, 268, 58, 14);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#b45309';
+      ctx.font = 'bold 22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`🏆 ${overlay.score.toLocaleString()} 分 (${overlay.combo}x)`, width - 176, height - 52);
+    }
+    ctx.restore();
+    return;
+  }
 
   // 2. 等比例滿版繪製 Three.js 3D 舞台 (object-fit: cover)
   const sw = Math.max(1, sourceCanvas.width);
@@ -92,7 +186,55 @@ function renderStageCompositeFrame(
   const dy = (height - dh) * 0.5;
   ctx.drawImage(sourceCanvas, dx, dy, dw, dh);
 
-  // 3. 左上角校園電視台品牌浮水印膠囊
+  // OBS 綠幕模式下不疊加邊框浮水印，確保 OBS 去背乾淨無殘影
+  if (overlay.isGreenScreen) {
+    return;
+  }
+
+  // 榮譽證書相框模式 (certificate)
+  if (frameStyle === 'certificate') {
+    ctx.save();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(16, 16, width - 32, height - 32);
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(30, 30, width - 60, height - 60);
+
+    drawRoundedRect(ctx, width * 0.5 - 260, 24, 520, 54, 27);
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🏅 JCMKEC 校園親善大使榮譽紀念證書 🏅', width * 0.5, 51);
+
+    drawRoundedRect(ctx, 48, height - 86, width - 96, 46, 14);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 17px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`🎓 角色：${overlay.avatarName}`, 68, height - 62);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(
+      overlay.score > 0
+        ? `🏆 挑戰總分：${overlay.score.toLocaleString()} 分 · ${nowStr}`
+        : `🏫 JCMKEC OPEN DAY · ${nowStr}`,
+      width - 68,
+      height - 62
+    );
+    ctx.restore();
+    return;
+  }
+
+  // 3. 預設經典電視台品牌浮水印膠囊 (classic)
   ctx.save();
   drawRoundedRect(ctx, 24, 22, 410, 52, 16);
   ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
@@ -101,7 +243,6 @@ function renderStageCompositeFrame(
   ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
   ctx.stroke();
 
-  // 紅色錄影／紀念圓點
   ctx.beginPath();
   ctx.arc(48, 48, 7, 0, Math.PI * 2);
   ctx.fillStyle = isPhoto ? '#fbbf24' : '#ef4444';
@@ -117,7 +258,6 @@ function renderStageCompositeFrame(
   ctx.font = '13px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.fillText(`演出角色：${overlay.avatarName} · AI 1:1 動態捕捉`, 66, 61);
 
-  // 4. 右上角成績徽章（挑戰模式或已有分數時顯示）
   if (overlay.mode === 'game' || overlay.score > 0) {
     const scoreText = `🏆 ${overlay.score.toLocaleString()} 分   🔥 ${overlay.combo}x 連擊   ⭐ ${overlay.cheerStars}`;
     ctx.font = 'bold 18px "Segoe UI", "Microsoft JhengHei", sans-serif';
@@ -134,15 +274,6 @@ function renderStageCompositeFrame(
     ctx.fillText(scoreText, width - 42, 45);
   }
 
-  // 5. 右下角日期時間紀念章
-  const nowStr = new Date().toLocaleString('zh-HK', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
   ctx.font = 'bold 14px "Segoe UI", "Microsoft JhengHei", sans-serif';
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
@@ -157,19 +288,25 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
   const [recordingSec, setRecordingSec] = useState(0);
   const [captureSource, setCaptureSource] = useState<CaptureSource>('stage');
   const [includeMic, setIncludeMic] = useState<boolean>(false);
+  const [frameStyle, setFrameStyle] = useState<PhotoFrameStyle>('classic');
   const [capturedMedia, setCapturedMedia] = useState<CapturedMedia | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [recorderError, setRecorderError] = useState<string | null>(null);
 
   const overlayRef = useRef(overlayInfo);
+  const frameStyleRef = useRef<PhotoFrameStyle>(frameStyle);
   useEffect(() => {
     overlayRef.current = overlayInfo;
   }, [overlayInfo]);
+  useEffect(() => {
+    frameStyleRef.current = frameStyle;
+  }, [frameStyle]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const activeStreamsRef = useRef<MediaStream[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const voiceGraphCleanupRef = useRef<(() => void) | null>(null);
   const drawTimerRef = useRef<number | null>(null);
   const secTimerRef = useRef<number | null>(null);
   const recordStartTimeRef = useRef<number>(0);
@@ -183,6 +320,8 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
       window.clearInterval(secTimerRef.current);
       secTimerRef.current = null;
     }
+    voiceGraphCleanupRef.current?.();
+    voiceGraphCleanupRef.current = null;
     activeStreamsRef.current.forEach((s) => {
       s.getTracks().forEach((t) => t.stop());
     });
@@ -248,9 +387,25 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
           }
 
           // 先立即繪製首幀，再以 30 FPS 持續更新合成畫面
-          renderStageCompositeFrame(ctx, stageCanvas, 1280, 720, overlayRef.current, false);
+          renderStageCompositeFrame(
+            ctx,
+            stageCanvas,
+            1280,
+            720,
+            overlayRef.current,
+            frameStyleRef.current,
+            false
+          );
           drawTimerRef.current = window.setInterval(() => {
-            renderStageCompositeFrame(ctx, stageCanvas, 1280, 720, overlayRef.current, false);
+            renderStageCompositeFrame(
+              ctx,
+              stageCanvas,
+              1280,
+              720,
+              overlayRef.current,
+              frameStyleRef.current,
+              false
+            );
           }, 1000 / 30);
 
           const canvasStream = compCanvas.captureStream(30);
@@ -265,7 +420,18 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
                 video: false,
               });
               activeStreamsRef.current.push(micStream);
-              tracks.push(...micStream.getAudioTracks());
+              const effect = overlayRef.current.voiceEffect ?? 'normal';
+              if (effect !== 'normal') {
+                const audioCtx = new AudioContext();
+                audioCtxRef.current = audioCtx;
+                const dest = audioCtx.createMediaStreamDestination();
+                const graph = buildVoiceEffectGraph(audioCtx, micStream, effect);
+                voiceGraphCleanupRef.current = graph.cleanup;
+                graph.output.connect(dest);
+                tracks.push(...dest.stream.getAudioTracks());
+              } else {
+                tracks.push(...micStream.getAudioTracks());
+              }
             } catch {
               // 若未授權麥克風則自動降級為純畫面錄製，不中斷錄影體驗
             }
@@ -300,12 +466,17 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
               });
               activeStreamsRef.current.push(micStream);
 
-              if (displayStream.getAudioTracks().length > 0) {
+              const effect = overlayRef.current.voiceEffect ?? 'normal';
+              if (displayStream.getAudioTracks().length > 0 || effect !== 'normal') {
                 const audioCtx = new AudioContext();
                 audioCtxRef.current = audioCtx;
                 const dest = audioCtx.createMediaStreamDestination();
-                audioCtx.createMediaStreamSource(displayStream).connect(dest);
-                audioCtx.createMediaStreamSource(micStream).connect(dest);
+                if (displayStream.getAudioTracks().length > 0) {
+                  audioCtx.createMediaStreamSource(displayStream).connect(dest);
+                }
+                const graph = buildVoiceEffectGraph(audioCtx, micStream, effect);
+                voiceGraphCleanupRef.current = graph.cleanup;
+                graph.output.connect(dest);
                 finalStream = new MediaStream([
                   ...displayStream.getVideoTracks(),
                   ...dest.stream.getAudioTracks(),
@@ -410,7 +581,15 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
     const ctx = compCanvas.getContext('2d');
     if (!ctx) return;
 
-    renderStageCompositeFrame(ctx, stageCanvas, 1280, 720, overlayRef.current, true);
+    renderStageCompositeFrame(
+      ctx,
+      stageCanvas,
+      1280,
+      720,
+      overlayRef.current,
+      frameStyleRef.current,
+      true
+    );
     compCanvas.toBlob((blob) => {
       if (!blob) return;
       const id = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -441,6 +620,8 @@ export function useScreenRecorder(overlayInfo: OverlayInfo) {
     setCaptureSource,
     includeMic,
     setIncludeMic,
+    frameStyle,
+    setFrameStyle,
     capturedMedia,
     isShareModalOpen,
     setIsShareModalOpen,

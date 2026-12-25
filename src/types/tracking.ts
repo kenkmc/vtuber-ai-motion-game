@@ -21,9 +21,28 @@ export type HandGesture =
   | 'rock'
   | 'call_me';
 
-export type CampusSceneId = 'classroom' | 'auditorium' | 'starlight';
+export type CampusSceneId = 'classroom' | 'auditorium' | 'starlight' | 'greenscreen';
 
 export type BodyTrackingMode = 'half' | 'full';
+
+export type VoiceEffectId =
+  | 'normal'
+  | 'anime_high'
+  | 'senior_deep'
+  | 'auditorium_echo'
+  | 'robot';
+
+export type PhotoFrameStyle = 'classic' | 'polaroid' | 'certificate';
+
+export interface LeaderboardEntry {
+  id: string;
+  playerName: string;
+  avatarName: string;
+  score: number;
+  maxCombo: number;
+  grade: string;
+  createdAt: number;
+}
 
 export interface FaceExpressions {
   /** 畫面左側眼睛閉合度 (鏡像模式下對應玩家左眼) 0 ~ 1 */

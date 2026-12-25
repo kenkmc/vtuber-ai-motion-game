@@ -38,6 +38,9 @@ export interface BlackboardContent {
   leftLines?: string[];
   rightTitle?: string;
   rightLines?: string[];
+  slideImage?: HTMLImageElement | null;
+  slideTitle?: string;
+  slideVersion?: number;
   quizMode?: {
     question: string;
     optionA: string;

@@ -16,14 +16,18 @@ const _qLowerLocal = new THREE.Quaternion();
 interface ProceduralAvatarProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
+  micMouthRef?: React.MutableRefObject<{ active: boolean; mouthOpen: number }>;
   bodyMode?: BodyTrackingMode;
+  stageOffsetX?: number;
   combo: number;
 }
 
 export default function ProceduralAvatar({
   trackingRef,
   aiSpeechRef,
+  micMouthRef,
   bodyMode = 'half',
+  stageOffsetX = 0,
   combo,
 }: ProceduralAvatarProps) {
   const rootRef = useRef<THREE.Group>(null);
@@ -65,11 +69,12 @@ export default function ProceduralAvatar({
       const tYaw = torso.hasPose ? torso.yaw : head.yaw * 0.25;
       const tRoll = torso.hasPose ? torso.roll : head.roll * 0.22;
       const tPitch = torso.hasPose ? torso.pitch : 0;
-      const targetX = isFullBody
+      const localX = isFullBody
         ? lowerBody.tracked
           ? lowerBody.hipOffsetX
           : headPosition.x * 0.7
         : headPosition.x * 0.7;
+      const targetX = stageOffsetX + localX;
       const targetY = isFullBody
         ? -0.32 + breathY - lowerBody.crouchRatio * 0.58 + lowerBody.jumpOffset
         : -0.52 + breathY + headPosition.y * 0.35;
@@ -139,7 +144,8 @@ export default function ProceduralAvatar({
     // 6. 嘴巴動態（張嘴、大笑加寬、嘟嘴收攏 + AI 語音自動對嘴）
     if (mouthRef.current) {
       const aiMouth = aiSpeechRef?.current?.speaking ? aiSpeechRef.current.mouthOpen : 0;
-      const openVal = Math.max(expressions.mouthOpen, aiMouth);
+      const micMouth = micMouthRef?.current?.active ? micMouthRef.current.mouthOpen : 0;
+      const openVal = Math.max(expressions.mouthOpen, aiMouth, micMouth);
       const targetScaleX =
         1 + expressions.mouthSmile * 0.55 - expressions.mouthPucker * 0.52;
       const targetScaleY =

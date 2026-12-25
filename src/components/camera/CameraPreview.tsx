@@ -43,8 +43,10 @@ const POSE_LOWER_CONNECTIONS: [number, number][] = [
 interface CameraPreviewProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  secondTrackingRef?: React.MutableRefObject<TrackingFrame>;
   status: CameraStatus;
   bodyMode?: BodyTrackingMode;
+  duetMode?: boolean;
   errorMessage: string | null;
   mirror: boolean;
   showSkeleton: boolean;
@@ -66,8 +68,10 @@ interface CameraPreviewProps {
 export default function CameraPreview({
   videoRef,
   trackingRef,
+  secondTrackingRef,
   status,
   bodyMode = 'half',
+  duetMode = false,
   errorMessage,
   mirror,
   showSkeleton,
@@ -116,12 +120,13 @@ export default function CameraPreview({
           if (showSkeleton && status === 'streaming' && !isCollapsed) {
             const frame = trackingRef.current;
 
-            if (frame.debugPosePoints && frame.debugPosePoints.length >= 6) {
-              ctx.strokeStyle = '#34d399';
+            const drawPoseSet = (pts: ( { x: number; y: number } | null )[] | undefined, upperColor: string, lowerColor: string) => {
+              if (!pts || pts.length < 6) return;
+              ctx.strokeStyle = upperColor;
               ctx.lineWidth = 2.2;
               for (const [a, b] of POSE_UPPER_CONNECTIONS) {
-                const pa = frame.debugPosePoints[a];
-                const pb = frame.debugPosePoints[b];
+                const pa = pts[a];
+                const pb = pts[b];
                 if (pa && pb) {
                   ctx.beginPath();
                   ctx.moveTo(pa.x * w, pa.y * h);
@@ -130,12 +135,12 @@ export default function CameraPreview({
                 }
               }
 
-              if (frame.debugPosePoints.length >= 12) {
-                ctx.strokeStyle = '#a78bfa';
+              if (pts.length >= 12) {
+                ctx.strokeStyle = lowerColor;
                 ctx.lineWidth = 2.2;
                 for (const [a, b] of POSE_LOWER_CONNECTIONS) {
-                  const pa = frame.debugPosePoints[a];
-                  const pb = frame.debugPosePoints[b];
+                  const pa = pts[a];
+                  const pb = pts[b];
                   if (pa && pb) {
                     ctx.beginPath();
                     ctx.moveTo(pa.x * w, pa.y * h);
@@ -145,14 +150,19 @@ export default function CameraPreview({
                 }
               }
 
-              for (let idx = 0; idx < frame.debugPosePoints.length; idx++) {
-                const pt = frame.debugPosePoints[idx];
+              for (let idx = 0; idx < pts.length; idx++) {
+                const pt = pts[idx];
                 if (!pt) continue;
                 ctx.fillStyle = idx >= 6 ? '#c4b5fd' : '#6ee7b7';
                 ctx.beginPath();
                 ctx.arc(pt.x * w, pt.y * h, 2.8, 0, Math.PI * 2);
                 ctx.fill();
               }
+            };
+
+            drawPoseSet(frame.debugPosePoints, '#34d399', '#a78bfa');
+            if (duetMode && secondTrackingRef?.current) {
+              drawPoseSet(secondTrackingRef.current.debugPosePoints, '#38bdf8', '#f472b6');
             }
 
             if (frame.debugFacePoints.length > 0) {
@@ -192,7 +202,7 @@ export default function CameraPreview({
 
     rafId = requestAnimationFrame(drawOverlay);
     return () => cancelAnimationFrame(rafId);
-  }, [isCollapsed, showSkeleton, status, trackingRef]);
+  }, [duetMode, isCollapsed, secondTrackingRef, showSkeleton, status, trackingRef]);
 
   return (
     <div className="relative z-20 select-none">
@@ -353,6 +363,11 @@ export default function CameraPreview({
               {hasHands && (
                 <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-amber-500/35 text-amber-100">
                   五指
+                </span>
+              )}
+              {duetMode && (
+                <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-pink-500/45 text-pink-100">
+                  雙人同框
                 </span>
               )}
               {bodyMode === 'full' && (

@@ -288,7 +288,8 @@ export function solveHandOrientationAndFingers(
  */
 export function solveTwoBoneArmIK(
   vrmSide: 'left' | 'right',
-  hand: HandState
+  hand: HandState,
+  anchorScreenX = 0.5
 ): ArmKinematics {
   const sgn = vrmSide === 'left' ? 1 : -1;
   if (!hand.visible) {
@@ -298,8 +299,9 @@ export function solveTwoBoneArmIK(
   const L1 = 0.27; // 上臂長度
   const L2 = 0.25; // 前臂長度
 
-  // 畫面中角色左肩 (+X, rightHand) 約在 x=0.63, y=0.67；右肩 (-X, leftHand) 約在 x=0.37, y=0.67
-  const shoulderScreenX = vrmSide === 'left' ? 0.63 : 0.37;
+  // 依據角色所處畫面中心 anchorScreenX (單人 0.5；雙人左 0.28 / 右 0.72) 對齊左右肩基準位置
+  const shoulderHalfSpan = anchorScreenX === 0.5 ? 0.13 : 0.095;
+  const shoulderScreenX = anchorScreenX + (vrmSide === 'left' ? shoulderHalfSpan : -shoulderHalfSpan);
   const shoulderScreenY = 0.67;
 
   const tx = (hand.wrist.x - shoulderScreenX) * 0.96;
@@ -353,7 +355,8 @@ export function solvePoseTorsoAndArms(
   isMirror: boolean,
   leftHand: HandState,
   rightHand: HandState,
-  bodyMode: BodyTrackingMode = 'half'
+  bodyMode: BodyTrackingMode = 'half',
+  anchorScreenX = 0.5
 ): {
   torso: TorsoKinematics;
   leftArm: ArmKinematics; // 畫面左側 -> VRM 'right'
@@ -364,8 +367,8 @@ export function solvePoseTorsoAndArms(
   if (!poseWorld || poseWorld.length < 17 || !poseNorm || poseNorm.length < 17) {
     return {
       torso: createNeutralTorsoKinematics(),
-      leftArm: solveTwoBoneArmIK('right', leftHand),
-      rightArm: solveTwoBoneArmIK('left', rightHand),
+      leftArm: solveTwoBoneArmIK('right', leftHand, anchorScreenX),
+      rightArm: solveTwoBoneArmIK('left', rightHand, anchorScreenX),
       lowerBody: createNeutralLowerBodyKinematics(),
       debugPosePoints: [],
     };
@@ -463,7 +466,7 @@ export function solvePoseTorsoAndArms(
 
     // 若肩膀或手肘未進入鏡頭畫面，自動無縫切換為手腕 2-Bone IK 解算
     if (sVis < 0.35 || eVis < 0.32) {
-      return solveTwoBoneArmIK(vrmSide, hand);
+      return solveTwoBoneArmIK(vrmSide, hand, anchorScreenX);
     }
 
     const S = toViewer3D(poseWorld[indices.s], isMirror);
@@ -537,7 +540,13 @@ export function solvePoseTorsoAndArms(
       const hLScreenX = isMirror ? 1 - hLNorm.x : hLNorm.x;
       const hRScreenX = isMirror ? 1 - hRNorm.x : hRNorm.x;
       const hipMidScreenX = (hLScreenX + hRScreenX) * 0.5;
-      const hipOffsetX = clampVal((hipMidScreenX - 0.5) * 1.55, -0.85, 0.85);
+      const maxWalkRange = anchorScreenX === 0.5 ? 0.85 : 0.34;
+      const walkScale = anchorScreenX === 0.5 ? 1.55 : 1.05;
+      const hipOffsetX = clampVal(
+        (hipMidScreenX - anchorScreenX) * walkScale,
+        -maxWalkRange,
+        maxWalkRange
+      );
 
       // 以實際軀幹高度推估玩家大腿基準長度，補償正面深蹲或高抬腿時的 2D 透視縮短 (+Z 膝蓋前屈)
       let nominalThigh = 0.38;

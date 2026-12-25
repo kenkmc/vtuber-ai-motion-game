@@ -36,19 +36,60 @@ function wrapChalkText(
   return lines;
 }
 
+function drawContainedSlide(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number
+) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+  const iw = Math.max(1, img.naturalWidth || img.width);
+  const ih = Math.max(1, img.naturalHeight || img.height);
+  const pad = 10;
+  const innerW = boxW - pad * 2;
+  const innerH = boxH - pad * 2;
+  const scale = Math.min(innerW / iw, innerH / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = boxX + pad + (innerW - dw) * 0.5;
+  const dy = boxY + pad + (innerH - dh) * 0.5;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(dx, dy, dw, dh);
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+}
+
 /**
- * 動態產生校園黑板粉筆字與插畫貼圖（支援 OpenRouter AI 即時改寫黑板出題與粉筆重點！）
+ * 動態產生校園黑板粉筆字、AI 出題與老師／學生上傳之簡報圖片貼圖！
  */
 function useChalkboardTexture(sceneId: CampusSceneId, blackboard?: BlackboardContent) {
   return useMemo(() => {
-    if (typeof document === 'undefined') return null;
+    if (typeof document === 'undefined' || sceneId === 'greenscreen' || sceneId === 'starlight') {
+      return null;
+    }
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 512;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    const headerTitle = blackboard?.header || '★ JCMKEC 校園 VTuber 互動廣播台 ★';
+    const hasSlide = Boolean(
+      blackboard?.slideImage && (blackboard.slideImage.naturalWidth || blackboard.slideImage.width) > 0
+    );
+    const headerTitle =
+      blackboard?.header ||
+      (hasSlide
+        ? `★ ${blackboard?.slideTitle || 'JCMKEC 虛擬小老師專題簡報講堂'} ★`
+        : '★ JCMKEC 校園 VTuber 互動廣播台 ★');
 
     if (sceneId === 'classroom') {
       const grad = ctx.createLinearGradient(0, 0, 1024, 512);
@@ -87,8 +128,28 @@ function useChalkboardTexture(sceneId: CampusSceneId, blackboard?: BlackboardCon
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 左右雙翼排版（完全避開中央 x=375..648 的角色站位，確保粉筆字 100% 清晰不被角色遮住！）
-      if (blackboard?.quizMode) {
+      // 若有上傳簡報／圖片：右側 2/3 投影高清簡報畫面，角色自動站立於左側講台區指點講解！
+      if (hasSlide && blackboard?.slideImage) {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText(blackboard?.rightTitle || '📌 課堂簡報重點：', 42, 162);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.font = '22px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        const notes = blackboard?.rightLines ?? [
+          '🖼️ 簡報已投放至 3D 黑板',
+          '👉 舉起右手即可指著簡報講解',
+          '🎙️ 開啟收音／聲控同步對嘴',
+          '🎬 錄製微課短片掃碼傳手機！',
+        ];
+        notes.slice(0, 4).forEach((line, idx) => {
+          const wrapped = wrapChalkText(ctx, line, 275, 2);
+          ctx.fillText(wrapped[0] || line, 44, 212 + idx * 54);
+        });
+
+        drawContainedSlide(ctx, blackboard.slideImage, 336, 122, 648, 358);
+      } else if (blackboard?.quizMode) {
         const qm = blackboard.quizMode;
         ctx.textAlign = 'left';
         ctx.fillStyle = '#fde047';
@@ -200,19 +261,32 @@ function useChalkboardTexture(sceneId: CampusSceneId, blackboard?: BlackboardCon
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 48px "Segoe UI", "Microsoft JhengHei", sans-serif';
+      ctx.font = 'bold 46px "Segoe UI", "Microsoft JhengHei", sans-serif';
       ctx.fillText(
-        blackboard?.rightTitle || '🏆 JCMKEC 校慶活力大舞台 🏆',
+        hasSlide
+          ? blackboard?.slideTitle || '🏆 JCMKEC 禮堂專題發表大舞台 🏆'
+          : blackboard?.rightTitle || '🏆 JCMKEC 校慶活力大舞台 🏆',
         512,
-        105
+        96
       );
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
-      ctx.fillText(
-        blackboard?.quizMode?.question || 'SCHOOL SPIRIT • AI VTUBER SHOWCASE',
-        512,
-        156
-      );
+      if (hasSlide && blackboard?.slideImage) {
+        drawContainedSlide(ctx, blackboard.slideImage, 332, 118, 636, 344);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fef3c7';
+        ctx.font = 'bold 24px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText('🎤 禮堂簡報展演中', 64, 210);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '20px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText('歡迎師生站在講台左側講解', 64, 255);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 26px "Segoe UI", "Microsoft JhengHei", sans-serif';
+        ctx.fillText(
+          blackboard?.quizMode?.question || 'SCHOOL SPIRIT • AI VTUBER SHOWCASE',
+          512,
+          156
+        );
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -438,24 +512,27 @@ function CampusStageBackdrop({
 type OrbitControlsHandle = React.ComponentRef<typeof OrbitControls>;
 
 /**
- * 切換「半身特寫」與「全身舞台」時平滑推進／拉遠 3D 攝影機，完成過渡後保留滑鼠自由旋轉與縮放控制權
+ * 切換「半身／全身」、「單人／雙人同台」或「黑板投影片」時平滑推進／拉遠 3D 攝影機
  */
 function CameraModeRig({
   bodyMode,
+  wideStage,
   controlsRef,
 }: {
   bodyMode: BodyTrackingMode;
+  wideStage: boolean;
   controlsRef: React.RefObject<OrbitControlsHandle | null>;
 }) {
   const transitionRemainRef = useRef<number>(0);
-  const prevModeRef = useRef<BodyTrackingMode>(bodyMode);
+  const prevKeyRef = useRef<string>(`${bodyMode}-${wideStage}`);
 
   useEffect(() => {
-    if (prevModeRef.current !== bodyMode) {
-      prevModeRef.current = bodyMode;
+    const nextKey = `${bodyMode}-${wideStage}`;
+    if (prevKeyRef.current !== nextKey) {
+      prevKeyRef.current = nextKey;
       transitionRemainRef.current = 1.15;
     }
-  }, [bodyMode]);
+  }, [bodyMode, wideStage]);
 
   useFrame(({ camera }, delta) => {
     if (transitionRemainRef.current <= 0) return;
@@ -464,8 +541,8 @@ function CameraModeRig({
 
     const goalCam =
       bodyMode === 'full'
-        ? { x: 0, y: -0.16, z: 3.05 }
-        : { x: 0, y: 0.14, z: 1.9 };
+        ? { x: 0, y: -0.16, z: wideStage ? 3.35 : 3.05 }
+        : { x: 0, y: 0.14, z: wideStage ? 2.3 : 1.9 };
     const goalTarget =
       bodyMode === 'full'
         ? { x: 0, y: -0.24, z: 0 }
@@ -489,10 +566,14 @@ function CameraModeRig({
 
 interface VTuberCanvasProps {
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  secondTrackingRef?: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
+  micMouthRef?: React.MutableRefObject<{ active: boolean; mouthOpen: number }>;
   vrmUrl: string | null;
+  partnerVrmUrl?: string | null;
   sceneId: CampusSceneId;
   bodyMode?: BodyTrackingMode;
+  duetMode?: boolean;
   blackboard?: BlackboardContent;
   combo: number;
   hype: number;
@@ -503,10 +584,14 @@ interface VTuberCanvasProps {
 
 export default function VTuberCanvas({
   trackingRef,
+  secondTrackingRef,
   aiSpeechRef,
+  micMouthRef,
   vrmUrl,
+  partnerVrmUrl,
   sceneId,
   bodyMode = 'half',
+  duetMode = false,
   blackboard,
   combo,
   hype,
@@ -514,8 +599,16 @@ export default function VTuberCanvas({
   onVrmLoaded,
   onVrmError,
 }: VTuberCanvasProps) {
-  const isDaylight = sceneId === 'classroom' || sceneId === 'auditorium';
+  const isGreenScreen = sceneId === 'greenscreen';
+  const isDaylight = sceneId === 'classroom' || sceneId === 'auditorium' || isGreenScreen;
   const controlsRef = useRef<OrbitControlsHandle | null>(null);
+
+  const hasSlideOnBoard = Boolean(
+    blackboard?.slideImage && (sceneId === 'classroom' || sceneId === 'auditorium')
+  );
+  const wideStage = duetMode || hasSlideOnBoard;
+  const primaryOffsetX = duetMode ? -0.52 : hasSlideOnBoard ? -0.56 : 0;
+  const partnerOffsetX = 0.52;
 
   return (
     <div className="w-full h-full relative">
@@ -532,6 +625,9 @@ export default function VTuberCanvas({
           gl.domElement.dataset.vtuberCanvas = 'true';
         }}
       >
+        {/* OBS 綠幕直播模式採用標準廣播級純綠底 (#00b140)，並隱藏背景與粒子方便一鍵 Chroma Key 去背 */}
+        {isGreenScreen && <color attach="background" args={['#00b140']} />}
+
         {/* 陽光教室／禮堂採用明亮柔和自然打光，晚會模式採用舞台輪廓光 */}
         <ambientLight intensity={isDaylight ? 1.45 : 1.15} />
         <directionalLight
@@ -541,25 +637,29 @@ export default function VTuberCanvas({
         />
         <pointLight
           position={[-1.8, 1.2, 0.4]}
-          intensity={isDaylight ? 0.65 : 1.4}
-          color={isDaylight ? '#bae6fd' : '#f43f5e'}
+          intensity={isGreenScreen ? 0.45 : isDaylight ? 0.65 : 1.4}
+          color={isGreenScreen ? '#ffffff' : isDaylight ? '#bae6fd' : '#f43f5e'}
         />
         <pointLight
           position={[1.8, 1.0, 0.4]}
-          intensity={isDaylight ? 0.55 : 1.4}
-          color={isDaylight ? '#fde68a' : '#38bdf8'}
+          intensity={isGreenScreen ? 0.45 : isDaylight ? 0.55 : 1.4}
+          color={isGreenScreen ? '#ffffff' : isDaylight ? '#fde68a' : '#38bdf8'}
         />
 
-        <CampusStageBackdrop sceneId={sceneId} hype={hype} blackboard={blackboard} />
+        {!isGreenScreen && (
+          <CampusStageBackdrop sceneId={sceneId} hype={hype} blackboard={blackboard} />
+        )}
 
-        <DreiSparkles
-          count={isDaylight ? 26 : 45}
-          scale={[3.8, 2.6, 2]}
-          size={isDaylight ? 1.8 : 2.4}
-          speed={0.38}
-          color={sceneId === 'classroom' ? '#fde047' : '#fbbf24'}
-          opacity={isDaylight ? 0.45 : 0.65}
-        />
+        {!isGreenScreen && (
+          <DreiSparkles
+            count={isDaylight ? 26 : 45}
+            scale={[3.8, 2.6, 2]}
+            size={isDaylight ? 1.8 : 2.4}
+            speed={0.38}
+            color={sceneId === 'classroom' ? '#fde047' : '#fbbf24'}
+            opacity={isDaylight ? 0.45 : 0.65}
+          />
+        )}
 
         <ComboBurstParticles burstSeed={burstSeed} />
 
@@ -568,7 +668,9 @@ export default function VTuberCanvas({
             url={vrmUrl}
             trackingRef={trackingRef}
             aiSpeechRef={aiSpeechRef}
+            micMouthRef={micMouthRef}
             bodyMode={bodyMode}
+            stageOffsetX={primaryOffsetX}
             combo={combo}
             onLoaded={onVrmLoaded}
             onError={onVrmError}
@@ -577,12 +679,33 @@ export default function VTuberCanvas({
           <ProceduralAvatar
             trackingRef={trackingRef}
             aiSpeechRef={aiSpeechRef}
+            micMouthRef={micMouthRef}
             bodyMode={bodyMode}
+            stageOffsetX={primaryOffsetX}
             combo={combo}
           />
         )}
 
-        <CameraModeRig bodyMode={bodyMode} controlsRef={controlsRef} />
+        {duetMode && secondTrackingRef && (
+          partnerVrmUrl ? (
+            <VRMAvatar
+              url={partnerVrmUrl}
+              trackingRef={secondTrackingRef}
+              bodyMode={bodyMode}
+              stageOffsetX={partnerOffsetX}
+              combo={combo}
+            />
+          ) : (
+            <ProceduralAvatar
+              trackingRef={secondTrackingRef}
+              bodyMode={bodyMode}
+              stageOffsetX={partnerOffsetX}
+              combo={combo}
+            />
+          )
+        )}
+
+        <CameraModeRig bodyMode={bodyMode} wideStage={wideStage} controlsRef={controlsRef} />
 
         <OrbitControls
           ref={controlsRef}

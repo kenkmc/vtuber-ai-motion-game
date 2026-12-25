@@ -77,14 +77,18 @@ export interface FeedbackBanner {
 interface UseGameEngineOptions {
   mode: AppMode;
   bodyMode?: BodyTrackingMode;
+  duetMode?: boolean;
   trackingRef: React.MutableRefObject<TrackingFrame>;
+  secondTrackingRef?: React.MutableRefObject<TrackingFrame>;
   sensitivity: number;
 }
 
 export function useGameEngine({
   mode,
   bodyMode = 'half',
+  duetMode = false,
   trackingRef,
+  secondTrackingRef,
   sensitivity,
 }: UseGameEngineOptions) {
   const [gamePhase, setGamePhase] = useState<GamePhase>('ready');
@@ -213,9 +217,13 @@ export function useGameEngine({
   }, []);
 
   const bodyModeRef = useRef<BodyTrackingMode>(bodyMode);
+  const duetModeRef = useRef<boolean>(duetMode);
   useEffect(() => {
     bodyModeRef.current = bodyMode;
   }, [bodyMode]);
+  useEffect(() => {
+    duetModeRef.current = duetMode;
+  }, [duetMode]);
 
   const startGame = useCallback(() => {
     const first = pickNextChallenge(undefined, true, bodyModeRef.current);
@@ -348,7 +356,12 @@ export function useGameEngine({
         soundFX.playTick(ceilTaskSec === 1);
       }
 
-      const ratio = s.currentChallenge.evaluate(trackingRef.current, s.sensitivity);
+      const p1Ratio = s.currentChallenge.evaluate(trackingRef.current, s.sensitivity);
+      const p2Ratio =
+        duetModeRef.current && secondTrackingRef
+          ? s.currentChallenge.evaluate(secondTrackingRef.current, s.sensitivity)
+          : 0;
+      const ratio = Math.max(p1Ratio, p2Ratio);
       if (ratio >= 0.9) {
         s.holdMs += dt * 1000;
       } else {

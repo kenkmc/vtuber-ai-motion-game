@@ -22,7 +22,9 @@ interface VRMAvatarProps {
   url: string;
   trackingRef: React.MutableRefObject<TrackingFrame>;
   aiSpeechRef?: React.MutableRefObject<{ speaking: boolean; mouthOpen: number }>;
+  micMouthRef?: React.MutableRefObject<{ active: boolean; mouthOpen: number }>;
   bodyMode?: BodyTrackingMode;
+  stageOffsetX?: number;
   combo?: number;
   onLoaded?: (modelName: string) => void;
   onError?: (errMsg: string) => void;
@@ -370,7 +372,9 @@ export default function VRMAvatar({
   url,
   trackingRef,
   aiSpeechRef,
+  micMouthRef,
   bodyMode = 'half',
+  stageOffsetX = 0,
   combo = 0,
   onLoaded,
   onError,
@@ -382,10 +386,14 @@ export default function VRMAvatar({
   const legLengthRef = useRef<number>(0.78);
   const rigSignRef = useRef<number>(1);
   const bodyModeRef = useRef<BodyTrackingMode>(bodyMode);
+  const stageOffsetXRef = useRef<number>(stageOffsetX);
 
   useEffect(() => {
     bodyModeRef.current = bodyMode;
   }, [bodyMode]);
+  useEffect(() => {
+    stageOffsetXRef.current = stageOffsetX;
+  }, [stageOffsetX]);
 
   useEffect(() => {
     let cancelled = false;
@@ -449,6 +457,7 @@ export default function VRMAvatar({
         } else {
           halfBodyBaseYRef.current = -1.0;
         }
+        loadedVrm.scene.position.x = stageOffsetXRef.current;
         loadedVrm.scene.position.y =
           bodyModeRef.current === 'full'
             ? fullBodyBaseYRef.current
@@ -518,11 +527,12 @@ export default function VRMAvatar({
         lowerBody.crouchRatio * legLengthRef.current +
         lowerBody.jumpOffset
       : halfBodyBaseYRef.current + breathY + headPosition.y * 0.25;
-    const targetX = isFullBody
+    const localX = isFullBody
       ? lowerBody.tracked
         ? lowerBody.hipOffsetX
         : headPosition.x * 0.55
       : headPosition.x * 0.42;
+    const targetX = stageOffsetXRef.current + localX;
     const targetZ = isFullBody ? headPosition.z * 0.25 : headPosition.z * 0.35;
 
     currentVrm.scene.position.y = damp(currentVrm.scene.position.y, targetY, 14, dt);
@@ -537,13 +547,19 @@ export default function VRMAvatar({
 
       const aiSpeaking = Boolean(aiSpeechRef?.current?.speaking);
       const aiMouth = aiSpeaking ? aiSpeechRef?.current?.mouthOpen ?? 0 : 0;
+      const micActive = Boolean(micMouthRef?.current?.active);
+      const micMouth = micActive ? micMouthRef?.current?.mouthOpen ?? 0 : 0;
+      const externalVoiceMouth = Math.max(aiMouth, micMouth);
 
       // 正規化母音總權重，避免大嘴說話時多組母音疊加破圖
-      let vAa = Math.max(expressions.mouthOpen * 0.95, aiMouth * 0.8);
+      let vAa = Math.max(expressions.mouthOpen * 0.95, externalVoiceMouth * 0.85);
       let vOu = expressions.mouthPucker * 0.88;
-      let vOh = Math.max(expressions.mouthOh * 0.72, aiMouth * 0.24);
+      let vOh = Math.max(expressions.mouthOh * 0.72, externalVoiceMouth * 0.26);
       let vIh = expressions.mouthIh * 0.65;
-      let vEe = Math.max(Math.min(0.62, expressions.mouthSmile * 0.68), aiSpeaking ? 0.22 : 0);
+      let vEe = Math.max(
+        Math.min(0.62, expressions.mouthSmile * 0.68),
+        aiSpeaking || (micActive && micMouth > 0.12) ? 0.2 : 0
+      );
       const vowelSum = vAa + vOu + vOh + vIh + vEe;
       if (vowelSum > 1.15) {
         const scale = 1.15 / vowelSum;

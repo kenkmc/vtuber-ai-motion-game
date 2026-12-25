@@ -8,6 +8,7 @@ import {
   CircleDot,
   Eye,
   GraduationCap,
+  Headphones,
   Mic,
   MicOff,
   Smartphone,
@@ -18,7 +19,14 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { AppMode, BodyTrackingMode, CampusSceneId } from '@/types/tracking';
+import {
+  AppMode,
+  BodyTrackingMode,
+  CampusSceneId,
+  LeaderboardEntry,
+  PhotoFrameStyle,
+  VoiceEffectId,
+} from '@/types/tracking';
 import {
   BlackboardContent,
   CampusChatReply,
@@ -27,7 +35,20 @@ import {
 } from '@/types/ai';
 import { useMotionTracking } from '@/hooks/useMotionTracking';
 import { useGameEngine } from '@/hooks/useGameEngine';
-import { CaptureSource, useScreenRecorder } from '@/hooks/useScreenRecorder';
+import {
+  CaptureSource,
+  PHOTO_FRAME_OPTIONS,
+  useScreenRecorder,
+} from '@/hooks/useScreenRecorder';
+import {
+  VOICE_EFFECT_OPTIONS,
+  useVoiceProcessor,
+} from '@/hooks/useVoiceProcessor';
+import {
+  addLeaderboardEntry,
+  clearLeaderboard,
+  loadLeaderboard,
+} from '@/lib/leaderboard';
 import { soundFX } from '@/lib/soundEffects';
 import VTuberCanvas from '@/components/stage/VTuberCanvas';
 import CameraPreview from '@/components/camera/CameraPreview';
@@ -36,6 +57,7 @@ import ControlBar from '@/components/hud/ControlBar';
 import ResultModal from '@/components/hud/ResultModal';
 import RecordingModal from '@/components/hud/RecordingModal';
 import AIAssistantPanel from '@/components/hud/AIAssistantPanel';
+import LeaderboardModal from '@/components/hud/LeaderboardModal';
 
 export interface PresetAvatarOption {
   id: string;
@@ -77,6 +99,7 @@ const DEFAULT_AVATAR_NAME = 'JCMKEC 女同學 (運動服)';
 export default function VTuberGameApp() {
   const [mode, setMode] = useState<AppMode>('freecam');
   const [bodyMode, setBodyMode] = useState<BodyTrackingMode>('half');
+  const [duetMode, setDuetMode] = useState<boolean>(false);
   const [cleanHud, setCleanHud] = useState<boolean>(false);
   const [sceneId, setSceneId] = useState<CampusSceneId>('classroom');
   const [mirror, setMirror] = useState<boolean>(true);
@@ -84,6 +107,18 @@ export default function VTuberGameApp() {
   const [showSkeleton, setShowSkeleton] = useState<boolean>(true);
   const [showFps, setShowFps] = useState<boolean>(true);
   const [muted, setMuted] = useState<boolean>(false);
+
+  // 3D 黑板投影片圖片狀態
+  const [slideState, setSlideState] = useState<{
+    img: HTMLImageElement;
+    title: string;
+    version: number;
+  } | null>(null);
+
+  // 校內 Top 10 榮譽榜狀態
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
+  const [latestLeaderboardId, setLatestLeaderboardId] = useState<string | null>(null);
 
   const [vrmUrl, setVrmUrl] = useState<string | null>(
     process.env.NEXT_PUBLIC_DEFAULT_VRM_URL || BUILTIN_VRM_URL
@@ -119,8 +154,21 @@ export default function VTuberGameApp() {
   const speechRafRef = useRef<number | null>(null);
 
   const {
+    micLipSyncEnabled,
+    setMicLipSyncEnabled,
+    voiceEffect,
+    setVoiceEffect,
+    monitorEnabled,
+    setMonitorEnabled,
+    voiceError,
+    clearVoiceError,
+    micMouthRef,
+  } = useVoiceProcessor();
+
+  const {
     videoRef,
     trackingRef,
+    secondTrackingRef,
     status,
     errorMessage,
     fps,
@@ -137,7 +185,7 @@ export default function VTuberGameApp() {
     switchCameraDevice,
     stopCamera,
     startDemoMode,
-  } = useMotionTracking({ mirror, sensitivity, bodyMode });
+  } = useMotionTracking({ mirror, sensitivity, bodyMode, duetMode });
 
   const didInitRef = useRef<boolean>(false);
 
@@ -153,7 +201,20 @@ export default function VTuberGameApp() {
     stats,
     startGame,
     skipChallenge,
-  } = useGameEngine({ mode, bodyMode, trackingRef, sensitivity });
+  } = useGameEngine({
+    mode,
+    bodyMode,
+    duetMode,
+    trackingRef,
+    secondTrackingRef,
+    sensitivity,
+  });
+
+  // 雙人模式下自動配對另一位男女同學角色同台演出！
+  const partnerVrmUrl = useMemo<string | null>(() => {
+    if (vrmUrl === PRESET_AVATARS[0].url) return PRESET_AVATARS[1].url;
+    return PRESET_AVATARS[0].url;
+  }, [vrmUrl]);
 
   const {
     isRecording,
@@ -162,6 +223,8 @@ export default function VTuberGameApp() {
     setCaptureSource,
     includeMic,
     setIncludeMic,
+    frameStyle,
+    setFrameStyle,
     capturedMedia,
     isShareModalOpen,
     setIsShareModalOpen,
@@ -171,11 +234,13 @@ export default function VTuberGameApp() {
     stopRecording,
     takeSnapshot,
   } = useScreenRecorder({
-    avatarName,
+    avatarName: duetMode ? `${avatarName} & 校園搭檔` : avatarName,
     score: stats.score,
     combo: stats.combo,
     cheerStars: stats.cheerStarsTotal,
     mode,
+    isGreenScreen: sceneId === 'greenscreen',
+    voiceEffect,
   });
 
   // AI 語音合成朗讀 + 自動驅動 3D VRM 嘴型開合同步
@@ -374,7 +439,7 @@ export default function VTuberGameApp() {
     setAiSubtitle(null);
   }, []);
 
-  // 組合傳遞給 3D 教室黑板的即時粉筆內容
+  // 組合傳遞給 3D 教室黑板的即時粉筆內容與簡報圖片
   const blackboardContent = useMemo<BlackboardContent | undefined>(() => {
     if (activeQuiz) {
       return {
@@ -389,14 +454,17 @@ export default function VTuberGameApp() {
         },
       };
     }
-    if (customBoardNotes) {
+    if (slideState || customBoardNotes) {
       return {
-        rightTitle: customBoardNotes.rightTitle,
-        rightLines: customBoardNotes.rightLines,
+        rightTitle: customBoardNotes?.rightTitle,
+        rightLines: customBoardNotes?.rightLines,
+        slideImage: slideState?.img ?? null,
+        slideTitle: slideState?.title,
+        slideVersion: slideState?.version,
       };
     }
     return undefined;
-  }, [activeQuiz, customBoardNotes, quizRevealed, quizSelected]);
+  }, [activeQuiz, customBoardNotes, quizRevealed, quizSelected, slideState]);
 
   const formatRecordTimer = (sec: number) => {
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -424,6 +492,83 @@ export default function VTuberGameApp() {
     };
   }, [vrmUrl]);
 
+  useEffect(() => {
+    setLeaderboardEntries(loadLeaderboard());
+  }, []);
+
+  useEffect(() => {
+    if (!voiceError) return;
+    const timer = window.setTimeout(() => clearVoiceError(), 5000);
+    return () => window.clearTimeout(timer);
+  }, [voiceError, clearVoiceError]);
+
+  const handleToggleDuetMode = useCallback(() => {
+    setDuetMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setVrmNotice('👯 已開啟「雙人同台模式」：同一支鏡頭可同時捕捉左右兩位同學，JCMKEC 男女同學同台搭檔！');
+      } else {
+        setVrmNotice('👤 已切回「單人主持模式」');
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUploadSlideImage = useCallback(
+    (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        setVrmNotice('請上傳 PNG / JPG / WebP 等簡報截圖或圖片檔案！');
+        return;
+      }
+      const objUrl = URL.createObjectURL(file);
+      const img = new window.Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '').slice(0, 22);
+        setActiveQuiz(null);
+        if (sceneId === 'starlight' || sceneId === 'greenscreen') {
+          setSceneId('classroom');
+        }
+        setSlideState((prev) => ({
+          img,
+          title: cleanTitle || '課堂專題簡報',
+          version: (prev?.version ?? 0) + 1,
+        }));
+        setVrmNotice('🖼️ 簡報圖片已投放至 3D 黑板！角色已自動站至左側講台方便指點講解。');
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        setVrmNotice('讀取簡報圖片失敗，請換一張圖片再試。');
+      };
+      img.src = objUrl;
+    },
+    [sceneId]
+  );
+
+  const handleClearSlideImage = useCallback(() => {
+    setSlideState(null);
+    setVrmNotice('已清除黑板上的簡報投影片。');
+  }, []);
+
+  const handleSubmitLeaderboard = useCallback(
+    (playerName: string) => {
+      const res = addLeaderboardEntry({
+        playerName,
+        avatarName: duetMode ? `${avatarName} (雙人組)` : avatarName,
+        score: stats.score,
+        maxCombo: stats.maxCombo,
+      });
+      setLeaderboardEntries(res.entries);
+      setLatestLeaderboardId(res.entryId);
+      return res.rank;
+    },
+    [avatarName, duetMode, stats.maxCombo, stats.score]
+  );
+
+  const handleClearLeaderboard = useCallback(() => {
+    setLeaderboardEntries(clearLeaderboard());
+    setLatestLeaderboardId(null);
+  }, []);
   const handleChangeBodyMode = useCallback((nextMode: BodyTrackingMode) => {
     setBodyMode(nextMode);
     if (nextMode === 'full') {
@@ -506,7 +651,11 @@ export default function VTuberGameApp() {
     setIsDraggingFile(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      handleUploadVrm(file);
+      if (file.type.startsWith('image/')) {
+        handleUploadSlideImage(file);
+      } else {
+        handleUploadVrm(file);
+      }
     }
   };
 
@@ -537,9 +686,9 @@ export default function VTuberGameApp() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {recorderError && (
+            {(recorderError || voiceError) && (
               <span className="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-medium animate-pop-in">
-                {recorderError}
+                {recorderError || voiceError}
               </span>
             )}
             {vrmNotice && (
@@ -547,6 +696,17 @@ export default function VTuberGameApp() {
                 {vrmNotice}
               </span>
             )}
+
+            {/* 校內 Top 10 榮譽排行榜按鈕 */}
+            <button
+              type="button"
+              onClick={() => setIsLeaderboardOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/35 transition"
+              title="查看今日 JCMKEC 校園開放日 Top 10 榮譽榜"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden sm:inline">榮譽榜</span>
+            </button>
 
             {/* OpenRouter 免費 AI 互動按鈕 */}
             <button
@@ -562,25 +722,40 @@ export default function VTuberGameApp() {
               <span>AI 互動</span>
             </button>
 
-            {/* 錄製屏幕與即時傳送至電話控制列 */}
-            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-900 border border-white/15">
+            {/* 錄製屏幕、變聲器、紀念相框與即時傳送至電話控制列 */}
+            <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-slate-900 border border-white/15">
               <select
                 aria-label="選擇錄製範圍"
                 disabled={isRecording}
                 value={captureSource}
                 onChange={(e) => setCaptureSource(e.target.value as CaptureSource)}
                 className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-200 border border-white/10 focus:outline-none disabled:opacity-50 cursor-pointer"
-                title="舞台直錄：免彈窗一鍵錄製 3D 角色與浮水印；全螢幕：錄製完整網頁或桌面"
+                title="舞台直錄：免彈窗一鍵錄製 3D 角色與相框；全螢幕：錄製完整網頁或桌面"
               >
                 <option value="stage">🎬 舞台直錄</option>
                 <option value="screen">🖥️ 全螢幕</option>
+              </select>
+
+              <select
+                aria-label="選擇拍照與錄影紀念相框"
+                disabled={isRecording}
+                value={frameStyle}
+                onChange={(e) => setFrameStyle(e.target.value as PhotoFrameStyle)}
+                className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-amber-200 border border-white/10 focus:outline-none disabled:opacity-50 cursor-pointer"
+                title="切換開放日拍立得相框、榮譽證書框或經典廣播台浮水印"
+              >
+                {PHOTO_FRAME_OPTIONS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
               </select>
 
               <button
                 type="button"
                 disabled={isRecording}
                 onClick={() => setIncludeMic((m) => !m)}
-                title={includeMic ? '已開啟麥克風收音' : '點擊開啟麥克風同步收音'}
+                title={includeMic ? '已開啟錄影麥克風收音（可搭配右側變聲器）' : '點擊開啟錄影麥克風同步收音'}
                 className={`px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 transition disabled:opacity-50 ${
                   includeMic
                     ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
@@ -590,6 +765,39 @@ export default function VTuberGameApp() {
                 {includeMic ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
                 <span className="hidden md:inline">收音</span>
               </button>
+
+              {(includeMic || monitorEnabled || micLipSyncEnabled) && (
+                <>
+                  <select
+                    aria-label="選擇趣味變聲器音效"
+                    disabled={isRecording}
+                    value={voiceEffect}
+                    onChange={(e) => setVoiceEffect(e.target.value as VoiceEffectId)}
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-pink-200 border border-pink-400/30 focus:outline-none disabled:opacity-50 cursor-pointer"
+                    title="趣味變聲器：錄製短片與耳機試聽時自動套用變聲效果！"
+                  >
+                    {VOICE_EFFECT_OPTIONS.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => setMonitorEnabled((m) => !m)}
+                    title="即時試聽變聲效果（建議佩戴耳機避免喇叭回授嘯叫）"
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 transition ${
+                      monitorEnabled
+                        ? 'bg-pink-500/25 border-pink-400/50 text-pink-200'
+                        : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Headphones className="w-3 h-3" />
+                    <span className="hidden lg:inline">試聽</span>
+                  </button>
+                </>
+              )}
 
               {isRecording ? (
                 <button
@@ -650,10 +858,14 @@ export default function VTuberGameApp() {
         <div className="absolute inset-0">
           <VTuberCanvas
             trackingRef={trackingRef}
+            secondTrackingRef={secondTrackingRef}
             aiSpeechRef={aiSpeechRef}
+            micMouthRef={micMouthRef}
             vrmUrl={vrmUrl}
+            partnerVrmUrl={partnerVrmUrl}
             sceneId={sceneId}
             bodyMode={bodyMode}
+            duetMode={duetMode}
             blackboard={blackboardContent}
             combo={stats.combo}
             hype={stats.hype}
@@ -673,8 +885,10 @@ export default function VTuberGameApp() {
             <CameraPreview
               videoRef={videoRef}
               trackingRef={trackingRef}
+              secondTrackingRef={secondTrackingRef}
               status={status}
               bodyMode={bodyMode}
+              duetMode={duetMode}
               errorMessage={errorMessage}
               mirror={mirror}
               showSkeleton={showSkeleton}
@@ -848,12 +1062,15 @@ export default function VTuberGameApp() {
         <ControlBar
           mode={mode}
           bodyMode={bodyMode}
+          duetMode={duetMode}
           status={status}
           sceneId={sceneId}
           mirror={mirror}
           muted={muted}
           showFps={showFps}
           showSkeleton={showSkeleton}
+          micLipSyncEnabled={micLipSyncEnabled}
+          hasSlideImage={Boolean(slideState)}
           sensitivity={sensitivity}
           avatarName={avatarName}
           currentVrmUrl={vrmUrl}
@@ -862,6 +1079,10 @@ export default function VTuberGameApp() {
           demoPose={demoPose}
           onChangeMode={setMode}
           onChangeBodyMode={handleChangeBodyMode}
+          onToggleDuetMode={handleToggleDuetMode}
+          onToggleMicLipSync={() => setMicLipSyncEnabled((v) => !v)}
+          onUploadSlideImage={handleUploadSlideImage}
+          onClearSlideImage={handleClearSlideImage}
           onChangeScene={setSceneId}
           onStartCamera={() => startCamera()}
           onStopCamera={stopCamera}
@@ -893,10 +1114,20 @@ export default function VTuberGameApp() {
       {mode === 'game' && gamePhase === 'result' && (
         <ResultModal
           stats={stats}
+          onSubmitLeaderboard={handleSubmitLeaderboard}
+          onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
           onPlayAgain={startGame}
           onBackToFreeCam={() => setMode('freecam')}
         />
       )}
+
+      <LeaderboardModal
+        isOpen={isLeaderboardOpen}
+        entries={leaderboardEntries}
+        highlightId={latestLeaderboardId}
+        onClose={() => setIsLeaderboardOpen(false)}
+        onClearAll={handleClearLeaderboard}
+      />
 
       {isShareModalOpen && capturedMedia && (
         <RecordingModal
